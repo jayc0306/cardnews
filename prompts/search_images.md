@@ -1,6 +1,7 @@
 # 카드뉴스 사진 웹 검색
 
-`work/` 아래 각 폴더(`work/<id>/`) 중 `story.json` 이 있고 `web_images.json` 이 없는 폴더마다:
+`work/` 아래 각 폴더(`work/<id>/`) 중 `story.json` 이 있고 `web_images.json` 이 없는 폴더마다
+(`job.json` 의 style 이 "video" 인 폴더는 건너뛴다):
 1. `story.json` 을 읽는다. 자리: 표지 = "cover", slides[0] = "s01", slides[1] = "s02" …
 2. 사진이 필요한 자리를 정한다: 표지, 그리고 `image_query` 가 있거나 `image_index` 가 -1 인 슬라이드.
    (모든 장에 사진이 들어가야 카드가 산다. 기사 사진이 같은 장면 반복이면 다른 장도 찾는다.)

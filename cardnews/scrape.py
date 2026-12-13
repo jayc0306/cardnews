@@ -69,9 +69,61 @@ def merge_linked_article(art: dict, urls: list[str]) -> dict:
     return art
 
 
+X_RE = re.compile(r"^https?://(?:www\.|mobile\.)?(?:x|twitter|fxtwitter|vxtwitter|fixupx)\.com/([A-Za-z0-9_]+)/status/(\d+)")
+
+
+def fetch_x(url: str, max_images: int = 8) -> dict:
+    """X(트위터) 글 → 본문 + 사진 + 영상 주소. 공개 미러 API(fxtwitter, 실패 시 vxtwitter) 사용."""
+    user, sid = X_RE.match(url).groups()
+    text, author, photos, videos = "", user, [], []
+    try:
+        r = requests.get(f"https://api.fxtwitter.com/{user}/status/{sid}", headers=UA, timeout=30)
+        r.raise_for_status()
+        t = r.json()["tweet"]
+        text, author = t.get("text", ""), (t.get("author") or {}).get("name") or user
+        for m in (t.get("media") or {}).get("all", []):
+            if m.get("type") in ("video", "gif"):
+                videos.append({"url": m["url"], "duration": m.get("duration") or 0,
+                               "width": m.get("width"), "height": m.get("height")})
+            elif m.get("type") == "photo":
+                photos.append(m["url"])
+        q = t.get("quote") or {}
+        if q.get("text"):
+            text += f"\n\n[인용된 글 @{(q.get('author') or {}).get('screen_name', '')}]\n{q['text']}"
+    except Exception:
+        r = requests.get(f"https://api.vxtwitter.com/{user}/status/{sid}", headers=UA, timeout=30)
+        r.raise_for_status()
+        t = r.json()
+        text, author = t.get("text", ""), t.get("user_name") or user
+        for m in t.get("media_extended") or []:
+            if m.get("type") in ("video", "gif"):
+                videos.append({"url": m["url"], "duration": (m.get("duration_millis") or 0) / 1000})
+            elif m.get("type") == "image":
+                photos.append(m["url"])
+    images = [im for im in (download_image(u) for u in photos[:max_images]) if im is not None]
+    art = {"url": url, "title": text.strip().split("\n")[0][:80] or author,
+           "body": f"[X(트위터) @{user} / {author}]\n{text.strip()}", "images": images, "videos": videos}
+    return merge_linked_article(art, [u for u in URL_IN_TEXT.findall(text) if "t.co/" not in u])
+
+
+def download_video(u: str, dest: str, max_mb: int = 400) -> str:
+    with requests.get(u, headers=UA, timeout=60, stream=True) as r:
+        r.raise_for_status()
+        n = 0
+        with open(dest, "wb") as f:
+            for chunk in r.iter_content(1 << 20):
+                n += len(chunk)
+                if n > max_mb << 20:
+                    raise ValueError("영상이 너무 커요")
+                f.write(chunk)
+    return dest
+
+
 def fetch_any(url: str) -> dict:
     if TG_RE.match(url) or re.match(r"^https?://t\.me/c/", url):
         return fetch_telegram_post(url)
+    if X_RE.match(url):
+        return fetch_x(url)
     return fetch_article(url)
 
 

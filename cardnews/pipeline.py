@@ -69,6 +69,12 @@ def rerender(out_dir: str, style: str | None = None, make_video: bool = True) ->
     brand = cfg("BRAND_NAME", "BRAND")
     with open(os.path.join(out_dir, "story.json"), encoding="utf-8") as f:
         story = json.load(f)
+    video = os.path.join(out_dir, "source.mp4")
+    if style == "video" and os.path.isfile(video):
+        from .video import render_video_post
+        return {"dir": out_dir, **render_video_post(story, video, out_dir, brand)}
+    if style == "video":
+        style = "one"
     img_dir = os.path.join(out_dir, "source_images")
     images = [Image.open(os.path.join(img_dir, n)).convert("RGB") for n in sorted(os.listdir(img_dir))] if os.path.isdir(img_dir) else []
     tagline, tagline_sub = cfg("BRAND_TAGLINE"), cfg("BRAND_TAGLINE_SUB")

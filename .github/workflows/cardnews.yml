@@ -39,6 +39,11 @@ jobs:
         run: |
           if ! command -v ffmpeg >/dev/null; then sudo apt-get update -q && sudo apt-get install -y -q ffmpeg; fi
 
+      - name: 영상 장면 목록 만들기
+        if: steps.poll.outputs.has_jobs == 'true'
+        continue-on-error: true
+        run: python scripts/prep_video.py
+
       - uses: actions/setup-node@v4
         if: steps.poll.outputs.has_jobs == 'true'
         with:

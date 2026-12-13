@@ -16,7 +16,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import tg  # noqa: E402
-from cardnews.scrape import fetch_any, merge_linked_article  # noqa: E402
+from cardnews.scrape import download_video, fetch_any, merge_linked_article  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WORK = os.path.join(ROOT, "work")
@@ -156,7 +156,8 @@ def main():
             continue
         jobs.append({"id": str(it["update_id"]), "chat_id": chat, "style": style,
                      "kind": "url" if url else "text", "url": url, "note": note if url else "",
-                     "text": None if url else full, "source": "", "links": it["links"], "photos": photos})
+                     "text": None if url else full, "source": "", "links": it["links"], "photos": photos,
+                     "explicit_style": text.strip().startswith("/")})
 
     tg.ack(updates[-1]["update_id"])
     for chat, ph in pending_photos.items():
@@ -174,7 +175,7 @@ def main():
                 tg.download_file(fid, os.path.join(img_dir, f"{n:02d}.jpg")); n += 1
             if job["kind"] == "url":
                 art = fetch_any(job["url"])
-                min_len = 40 if "t.me/" in job["url"] else 150
+                min_len = 40 if ("t.me/" in job["url"] or "/status/" in job["url"]) else 150
             else:
                 body = job["text"]
                 if job["kind"] == "forward":
@@ -185,13 +186,18 @@ def main():
                 min_len = 40
             for im in art["images"]:
                 im.save(os.path.join(img_dir, f"{n:02d}.jpg"), quality=90); n += 1
+            vids = art.get("videos") or []
+            if vids:  # 영상이 있으면 내려받고, 스타일을 따로 안 정했으면 "표지 + 영상" 형식
+                download_video(vids[0]["url"], os.path.join(d, "source.mp4"))
+                if not job.get("explicit_style") or job["style"] == "one":
+                    job["style"] = "video"
             if len(art["body"]) < min_len:
                 raise ValueError("본문을 가져오지 못했어요. 글을 봇에게 전달하거나 본문을 붙여 보내 주세요.")
             with open(os.path.join(d, "article.md"), "w", encoding="utf-8") as f:
                 f.write(f"# {art['title']}\n\nURL: {art['url']}\n\n{art['body']}\n")
             with open(os.path.join(d, "job.json"), "w", encoding="utf-8") as f:
                 json.dump(job, f, ensure_ascii=False, indent=2)
-            tg.send_message(job["chat_id"], f"접수했어요 ({job['style']}, 이미지 {n}장). 원고 쓰는 중…")
+            tg.send_message(job["chat_id"], f"접수했어요 ({job['style']}, 이미지 {n}장{', 영상 1개' if vids else ''}). 원고 쓰는 중…")
             ready += 1
         except Exception as e:
             tg.send_message(job["chat_id"], f"준비 실패: {e}")

@@ -67,7 +67,7 @@ def main():
             with open(sp, encoding="utf-8") as f:
                 story = json.load(f)
             missing = REQUIRED - story.keys()
-            if missing or (not story["slides"] and job["style"] != "one"):
+            if missing or (not story["slides"] and job["style"] not in ("one", "video")):
                 raise RuntimeError(f"원고 형식 오류: {missing or 'slides 비어 있음'}")
             for s in story["slides"]:  # 빠진 키 기본값
                 s.setdefault("kicker", ""); s.setdefault("labels", []); s.setdefault("bg", "white")
@@ -85,7 +85,7 @@ def main():
             r = pipeline.rerender(d, style=job["style"], make_video=True)
             tg.send_documents(chat, r["cards"])
             if r["reel"]:
-                tg.send_document(chat, r["reel"], caption="릴스 (음악은 인스타 업로드 때 추가)")
+                tg.send_document(chat, r["reel"], caption="릴스" if job["style"] == "video" else "릴스 (음악은 인스타 업로드 때 추가)")
             caption = story["caption"].strip()
             if credits:
                 caption += "\n\n사진: " + ", ".join(credits)
