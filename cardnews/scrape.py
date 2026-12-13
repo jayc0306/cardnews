@@ -1,4 +1,4 @@
-﻿"""기사 URL → 제목, 본문, 기사 이미지."""
+"""기사 URL → 제목, 본문, 기사 이미지."""
 from __future__ import annotations
 
 import io
