@@ -14,7 +14,7 @@ import subprocess
 
 from PIL import Image, ImageDraw
 
-from .render import PHOTO_H, WHITE, block, brand_mark, draw_block, font, one_card
+from .render import PHOTO_H, RED, WHITE, block, brand_mark, cover_crop, draw_block, font, line_w, one_card
 
 CLIP_MAX = 59.0  # 인스타 캐러셀 영상 한도(60초) 안쪽
 
@@ -123,33 +123,84 @@ def render_video_post(story: dict, video: str, out_dir: str, brand: str, cover_i
             "[bg][fg]overlay=(W-w)/2:(H-h)/2[c];[c][1:v]overlay=0:0:shortest=1,format=yuv420p[out]",
             card_mp4, t)
 
-    # 3) 릴스 9:16
-    title = story.get("reel_title") or story["cover_headline"]
-    vh = round(1080 * info["h"] / max(1, info["w"]) / 2) * 2
-    ov = Image.new("RGBA", (1080, 1920), (0, 0, 0, 0))
-    b = block(title, 66, 92, 960, w=800, bold_w=900, color=WHITE)
-    if vh <= 1150:  # 가로·정사각 영상: 검정 바탕 위아래 배치
-        vy = 960 - vh // 2 + 40
-        d = ImageDraw.Draw(ov)
-        draw_block(d, b, vy - 95 - b.span, cx=540)
-        brand_mark(ov, brand, 36, vy + vh + 95, cx=540)
-        fc = ("color=c=black:s=1080x1920:r=30[bg];"
-              f"[0:v]scale=1080:{vh},setsar=1[v];[bg][v]overlay=0:{vy}:shortest=1[c];"
-              "[c][1:v]overlay=0:0:shortest=1,format=yuv420p[out]")
-    else:  # 세로 영상: 꽉 채우고 위쪽을 어둡게
-        col = Image.new("L", (1, 1920))
-        for y in range(1920):
-            col.putpixel((0, y), int(190 * max(0.0, 1 - y / 700) ** 1.3))
-        top = Image.new("RGBA", (1080, 1920), (0, 0, 0, 255))
-        top.putalpha(col.resize((1080, 1920)))
-        ov = Image.alpha_composite(ov, top)
-        d = ImageDraw.Draw(ov)
-        draw_block(d, b, 330, cx=540)
-        brand_mark(ov, brand, 34, 180, cx=540, shadow=True)
-        fc = ("[0:v]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,setsar=1[v];"
-              "[v][1:v]overlay=0:0:shortest=1,format=yuv420p[out]")
-    ov_path = os.path.join(out_dir, "_ov_reel.png")
-    ov.save(ov_path)
+    # 3) 릴스 9:16 (today.worthy형: 위 로고·태그·제목 / 가운데 영상 / 아래 장면별 설명+인용)
     reel = os.path.join(out_dir, "reel.mp4")
-    _encode(src + ["-loop", "1", "-i", ov_path], fc, reel, t)
-    return {"cards": [cover_path, card_mp4], "reel": reel}
+    caps = [c for c in (story.get("captions") or []) if isinstance(c, dict) and c.get("quote")]
+    base = Image.new("RGBA", (1080, 1920), (0, 0, 0, 0))
+    _reel_top(base, story, brand)
+    base_path = os.path.join(out_dir, "_ov_reel.png")
+    base.save(base_path)
+    inputs = src + ["-loop", "1", "-i", base_path]
+    # 영상: 원본 아래쪽 자막 띠(22%)는 잘라 내고 1080×652(약 5:3)로 맞춤
+    fc = ("color=c=black:s=1080x1920:r=30[bg];"
+          f"[0:v]crop=w='min(iw\\,ih*0.78*{VID_AR})':h='min(ih*0.78\\,iw/{VID_AR})':"
+          "x='(iw-ow)/2':y='max(0\\,(ih*0.78-oh)*0.4)',"
+          f"scale=1080:{VID_H},setsar=1[v];[bg][v]overlay=0:{VID_Y}:shortest=1[c0];"
+          "[c0][1:v]overlay=0:0:shortest=1[c1]")
+    last = "c1"
+    for i, c in enumerate(caps):
+        a = max(0.0, float(c.get("start", 0)) - s)
+        z = min(t, float(c.get("end", a + 4)) - s)
+        if z <= a:
+            continue
+        ov = Image.new("RGBA", (1080, 1920), (0, 0, 0, 0))
+        _reel_caption(ov, c.get("label", ""), c["quote"])
+        pth = os.path.join(out_dir, f"_cap{i:02d}.png")
+        ov.save(pth)
+        inputs += ["-loop", "1", "-i", pth]
+        k = sum(1 for x in inputs if x == "-i") - 1
+        fc += f";[{last}][{k}:v]overlay=0:0:shortest=1:enable='between(t,{a:.2f},{z:.2f})'[c{i + 2}]"
+        last = f"c{i + 2}"
+    fc += f";[{last}]format=yuv420p[out]"
+    _encode(inputs, fc, reel, t)
+
+    # 4) 릴스 커버(프로필 격자 썸네일): 위 사진, 아래 로고 + 큰 제목. 격자에서 3:4로 잘려도 보이게 배치
+    reel_cover = os.path.join(out_dir, "reel_cover.png")
+    cf = story.get("cover_frame")
+    fr = frame_at(video, float(cf) if cf not in (None, "") else s + min(2.0, t / 2))
+    if fr.width > fr.height:
+        fr = fr.crop((0, 0, fr.width, int(fr.height * 0.78)))
+    rc = Image.new("RGB", (1080, 1920), (0, 0, 0))
+    rc.paste(cover_crop(fr, 1080, 660, 0.3), (0, 240))
+    brand_mark(rc, brand, 32, 990, x=MARGIN)
+    tb = _fit(story.get("thumb_title") or story.get("reel_title") or story["cover_headline"], 92, 124, 1080 - 2 * MARGIN)
+    draw_block(ImageDraw.Draw(rc), tb, 1100, x=MARGIN)
+    rc.save(reel_cover, optimize=True)
+    return {"cards": [cover_path, card_mp4], "reel": reel, "reel_cover": reel_cover}
+
+
+MARGIN = 70
+VID_Y, VID_H = 600, 652
+VID_AR = round(1080 / VID_H, 4)
+
+
+def _fit(text: str, size: int, lh: int, max_w: int, **kw):
+    """줄바꿈은 원고대로 두고, 너무 길면 글자를 줄여 한 줄에 맞춘다."""
+    kw = {"w": 800, "bold_w": 900, "color": WHITE, **kw}
+    for k in (1.0, 0.93, 0.86, 0.8, 0.74, 0.68):
+        b = block(text, int(size * k), int(lh * k), 99999, **kw)
+        if max(line_w(ln, b.size) for ln in b.lines) <= max_w:
+            return b
+    return block(text, int(size * 0.68), int(lh * 0.68), max_w, **kw)
+
+
+def _reel_top(ov: Image.Image, story: dict, brand: str):
+    d = ImageDraw.Draw(ov)
+    brand_mark(ov, brand, 30, 236, x=MARGIN)
+    tag = (story.get("reel_tag") or "").strip()
+    if tag:
+        f = font(700, 26)
+        tw = f.getlength(tag)
+        d.rounded_rectangle([MARGIN, 308 - 24, MARGIN + tw + 32, 308 + 24], radius=8, fill=RED)
+        d.text((MARGIN + 16, 308), tag, font=f, fill=WHITE, anchor="lm")
+    title = story.get("reel_title") or story["cover_headline"]
+    b = _fit(title, 58, 78, 1080 - 2 * MARGIN)
+    draw_block(d, b, 528 - b.span, x=MARGIN)
+
+
+def _reel_caption(ov: Image.Image, label: str, quote: str):
+    d = ImageDraw.Draw(ov)
+    if label:
+        d.text((MARGIN, 1302), label, font=font(500, 26), fill=(205, 205, 205), anchor="lm")
+    b = _fit(quote, 54, 81, 1080 - 2 * MARGIN)
+    draw_block(d, b, 1368, x=MARGIN)

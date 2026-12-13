@@ -86,6 +86,8 @@ def main():
             tg.send_documents(chat, r["cards"])
             if r["reel"]:
                 tg.send_document(chat, r["reel"], caption="릴스" if job["style"] == "video" else "릴스 (음악은 인스타 업로드 때 추가)")
+            if r.get("reel_cover"):
+                tg.send_document(chat, r["reel_cover"], caption="릴스 커버 (업로드 때 '커버 편집 → 카메라 롤에서 추가')")
             caption = story["caption"].strip()
             if credits:
                 caption += "\n\n사진: " + ", ".join(credits)
