@@ -46,7 +46,14 @@ def parse(text: str) -> tuple[str, str | None, str, str]:
 
 
 def main():
+    me = tg._call("getMe")
+    print(f"봇: @{me.get('username')}")
+    hook = tg._call("getWebhookInfo")
+    if hook.get("url"):
+        print("웹훅이 설정돼 있어 getUpdates 가 비어 있습니다 → 웹훅 해제")
+        tg._call("deleteWebhook")
     updates = tg.get_updates()
+    print(f"받은 메시지 {len(updates)}개, 허용 채팅 ID {len(ALLOWED)}개 설정됨")
     if not updates:
         set_output("has_jobs", "false")
         return
@@ -57,7 +64,10 @@ def main():
     for up in updates:
         msg = up.get("message") or {}
         chat = (msg.get("chat") or {}).get("id")
-        if chat is None or (ALLOWED and chat not in ALLOWED):
+        if chat is None:
+            continue
+        if ALLOWED and chat not in ALLOWED:
+            print("허용 목록에 없는 채팅의 메시지 1개 무시 (ALLOWED_CHAT_IDS 확인)")
             continue
         text = msg.get("text") or msg.get("caption") or ""
         if text.strip() == "/start":
