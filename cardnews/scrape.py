@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import io
+import re
 from urllib.parse import urljoin
 
 import requests
@@ -11,6 +12,67 @@ from PIL import Image
 UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
                     "(KHTML, like Gecko) Chrome/131.0 Safari/537.36"}
 MIN_SIDE = 500
+
+
+TG_RE = re.compile(r"^https?://(?:www\.)?(?:t\.me|telegram\.me)/(?:s/)?([A-Za-z0-9_]{4,})/(\d+)")
+URL_IN_TEXT = re.compile(r"https?://[^\s<>\"']+")
+
+
+def fetch_telegram_post(url: str, follow_links: bool = True, max_images: int = 12) -> dict:
+    """공개 채널 글(t.me/채널/번호) → 본문 + 사진. 글 안의 첫 기사 링크도 따라가 합친다."""
+    if re.match(r"^https?://t\.me/c/", url):
+        raise ValueError("비공개 채널 링크는 읽을 수 없어요. 그 글을 봇에게 '전달'해 주세요.")
+    m = TG_RE.match(url)
+    channel, post = m.group(1), m.group(2)
+    r = requests.get(f"https://t.me/{channel}/{post}", params={"embed": "1", "mode": "tme"}, headers=UA, timeout=20)
+    r.raise_for_status()
+    soup = BeautifulSoup(r.text, "html.parser")
+    if soup.select_one(".tgme_widget_message_error"):
+        raise ValueError("텔레그램 글을 찾을 수 없어요(삭제됐거나 비공개). 글을 봇에게 '전달'해 주세요.")
+    owner = soup.select_one(".tgme_widget_message_owner_name")
+    title_src = owner.get_text(strip=True) if owner else channel
+    text_el = soup.select_one(".tgme_widget_message_text")
+    links = []
+    if text_el:
+        for br in text_el.find_all("br"):
+            br.replace_with("\n")
+        links = [a.get("href") for a in text_el.find_all("a") if (a.get("href") or "").startswith("http")]
+        text = text_el.get_text()
+    else:
+        text = ""
+    img_urls = []
+    for el in soup.select(".tgme_widget_message_photo_wrap, .tgme_widget_message_video_thumb, .link_preview_image"):
+        mm = re.search(r"background-image:url\('([^']+)'\)", el.get("style", ""))
+        if mm:
+            img_urls.append(mm.group(1))
+    images = [im for im in (download_image(u) for u in img_urls[:max_images]) if im is not None]
+    art = {"url": url, "title": text.strip().split("\n")[0][:80] or title_src,
+           "body": f"[텔레그램 채널: {title_src}]\n{text.strip()}", "images": images}
+    if follow_links:
+        art = merge_linked_article(art, links + URL_IN_TEXT.findall(text))
+    return art
+
+
+def merge_linked_article(art: dict, urls: list[str]) -> dict:
+    """본문 안의 첫 기사 링크를 따라가 본문·사진을 덧붙인다(실패해도 원래 글은 유지)."""
+    for u in urls:
+        if TG_RE.match(u) or "t.me/" in u:
+            continue
+        try:
+            linked = fetch_article(u)
+        except Exception:
+            continue
+        if len(linked["body"]) > 200:
+            art["body"] += f"\n\n[링크된 기사: {linked['title']}]\n{u}\n{linked['body']}"
+            art["images"] += linked["images"]
+            break
+    return art
+
+
+def fetch_any(url: str) -> dict:
+    if TG_RE.match(url) or re.match(r"^https?://t\.me/c/", url):
+        return fetch_telegram_post(url)
+    return fetch_article(url)
 
 
 def fetch_article(url: str, max_images: int = 12) -> dict:
