@@ -6,7 +6,11 @@ import os
 
 import requests
 
-TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "")
+TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
+if not TOKEN:
+    raise SystemExit("TELEGRAM_BOT_TOKEN 비밀값이 비어 있습니다. Settings > Secrets > Actions 에서 이름 철자를 확인하세요.")
+if ":" not in TOKEN:
+    raise SystemExit("TELEGRAM_BOT_TOKEN 형식이 이상합니다. BotFather가 준 '숫자:영문' 전체를 넣었는지 확인하세요.")
 API = f"https://api.telegram.org/bot{TOKEN}"
 FILE_API = f"https://api.telegram.org/file/bot{TOKEN}"
 
@@ -15,7 +19,10 @@ def _call(method: str, timeout=60, **kw):
     r = requests.post(f"{API}/{method}", timeout=timeout, **kw)
     data = r.json()
     if not data.get("ok"):
-        raise RuntimeError(f"telegram {method} 실패: {data.get('description')}")
+        desc = data.get("description")
+        if r.status_code in (401, 404):
+            desc = f"{desc} → 봇 토큰이 틀렸습니다. BotFather 토큰을 다시 복사해 TELEGRAM_BOT_TOKEN 에 넣으세요."
+        raise RuntimeError(f"telegram {method} 실패: {desc}")
     return data["result"]
 
 
