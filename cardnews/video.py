@@ -14,7 +14,7 @@ import subprocess
 
 from PIL import Image, ImageDraw
 
-from .render import PHOTO_H, RED, WHITE, block, brand_mark, cover_crop, draw_block, font, line_w, one_card
+from .render import PHOTO_H, RED, WHITE, block, brand_mark, cover_crop, draw_block, font, line_w, one_card, shade
 
 CLIP_MAX = 59.0  # 인스타 캐러셀 영상 한도(60초) 안쪽
 
@@ -160,11 +160,12 @@ def render_video_post(story: dict, video: str, out_dir: str, brand: str, cover_i
     fr = frame_at(video, float(cf) if cf not in (None, "") else s + min(2.0, t / 2))
     if fr.width > fr.height:
         fr = fr.crop((0, 0, fr.width, int(fr.height * 0.78)))
-    rc = Image.new("RGB", (1080, 1920), (0, 0, 0))
-    rc.paste(cover_crop(fr, 1080, 660, 0.3), (0, 240))
-    brand_mark(rc, brand, 32, 990, x=MARGIN)
-    tb = _fit(story.get("thumb_title") or story.get("reel_title") or story["cover_headline"], 92, 124, 1080 - 2 * MARGIN)
-    draw_block(ImageDraw.Draw(rc), tb, 1100, x=MARGIN)
+    # 표지 카드와 같은 모양(사진 꽉 채움, 왼쪽 위 로고, 오른쪽 아래 2줄 제목)을 9:16 가운데 영역에 배치
+    # 가로 영상은 9:16 전체를 채우면 너무 확대돼 흐려지므로, 격자에 보이는 3:4 영역만 선명하게 채우고 위아래는 흐린 배경
+    from PIL import ImageFilter
+    canvas = cover_crop(fr, 1080, 1920, 0.3).filter(ImageFilter.GaussianBlur(30))
+    canvas.paste(cover_crop(fr, 1080, 1440, 0.3), (0, 240))
+    rc = one_card(story["cover_headline"], canvas, brand, 1080, 1920)
     rc.save(reel_cover, optimize=True)
     return {"cards": [cover_path, card_mp4], "reel": reel, "reel_cover": reel_cover}
 
