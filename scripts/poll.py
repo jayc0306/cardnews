@@ -1,4 +1,4 @@
-"""1단계: 텔레그램에서 새 요청을 받아 work/<job>/ 에 기사 본문·사진을 준비한다.
+﻿"""1단계: 텔레그램에서 새 요청을 받아 work/<job>/ 에 기사 본문·사진을 준비한다.
 
 메시지 규칙
   링크                       → 기본 스타일(DEFAULT_STYLE)
@@ -21,7 +21,7 @@ from cardnews.scrape import fetch_any, merge_linked_article  # noqa: E402
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WORK = os.path.join(ROOT, "work")
 URL_RE = re.compile(r"https?://\S+")
-ALLOWED = {int(x) for x in os.environ.get("ALLOWED_CHAT_IDS", "").replace(" ", "").split(",") if x}
+ALLOWED = {int(x) for x in re.findall(r"-?\d{5,}", os.environ.get("ALLOWED_CHAT_IDS", ""))}
 DEFAULT_STYLE = os.environ.get("DEFAULT_STYLE") or "story"
 
 
@@ -198,4 +198,15 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except Exception as e:  # 실패 이유를 텔레그램으로 바로 알려 준다
+        import traceback
+        traceback.print_exc()
+        for chat in ALLOWED:
+            try:
+                tg.send_message(chat, f"봇 오류(수집 단계): {type(e).__name__}: {e}")
+            except Exception:
+                pass
+        set_output("has_jobs", "false")
+        sys.exit(1)
