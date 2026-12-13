@@ -56,7 +56,20 @@ jobs:
             --disallowedTools "Bash,WebFetch,WebSearch" \
             --max-turns 80
 
-      - name: 사진 후보 검색 (Wikimedia Commons / Pexels)
+      - name: 사진 웹 검색 (Claude Code)
+        if: steps.poll.outputs.has_jobs == 'true'
+        continue-on-error: true
+        timeout-minutes: 12
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+        run: |
+          claude -p "$(cat prompts/search_images.md)" \
+            --permission-mode acceptEdits \
+            --allowedTools "Read,Glob,Write,WebSearch,WebFetch" \
+            --disallowedTools "Bash,Edit" \
+            --max-turns 120
+
+      - name: 사진 후보 내려받기 (웹 + Wikimedia Commons / Pexels)
         if: steps.poll.outputs.has_jobs == 'true'
         continue-on-error: true
         env:

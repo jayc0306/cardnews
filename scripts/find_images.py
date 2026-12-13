@@ -12,6 +12,7 @@ import os
 import re
 import sys
 import time
+from urllib.parse import urlparse
 
 import requests
 from PIL import Image
@@ -19,8 +20,11 @@ from PIL import Image
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WORK = os.path.join(ROOT, "work")
 UA = {"User-Agent": "cardnews-bot/1.0 (https://github.com/jayc0306/cardnews)"}
-PEXELS = os.environ.get("PEXELS_API_KEY", "").strip()
-PER_SLOT = 4
+BROWSER = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                         "(KHTML, like Gecko) Chrome/131.0 Safari/537.36"}
+PEXELS =os.environ.get("PEXELS_API_KEY", "").strip()
+PER_SLOT = 4       # 사진 사이트에서 가져올 수
+MAX_PER_SLOT = 7   # 웹 검색 후보 포함 자리당 최대
 
 
 def _strip_html(s: str) -> str:
@@ -65,10 +69,11 @@ def pexels(query: str, n: int) -> list[dict]:
 
 def fetch(url: str) -> Image.Image | None:
     try:
-        r = requests.get(url, headers=UA, timeout=30)
+        h = UA if "wikimedia.org" in url else BROWSER
+        r = requests.get(url, headers=h, timeout=30)
         r.raise_for_status()
         im = Image.open(io.BytesIO(r.content)).convert("RGB")
-        return im if min(im.size) >= 450 else None
+        return im if max(im.size) >= 600 and min(im.size) >= 300 else None
     except Exception:
         return None
 
@@ -79,30 +84,41 @@ def collect(d: str):
         return
     with open(sp, encoding="utf-8") as f:
         story = json.load(f)
-    slots = []
-    if story.get("cover_image_query"):
-        slots.append(("cover", story["cover_image_query"]))
+    web = {}
+    wp = os.path.join(d, "web_images.json")
+    if os.path.isfile(wp):
+        try:
+            with open(wp, encoding="utf-8") as f:
+                web = {k: [u for u in v if isinstance(u, str) and u.startswith("https://")][:6]
+                       for k, v in json.load(f).items() if isinstance(v, list)}
+        except Exception as e:
+            print(f"web_images.json 읽기 실패: {e}")
+    slots = {}
+    if story.get("cover_image_query") or web.get("cover"):
+        slots["cover"] = story.get("cover_image_query", "")
     for i, s in enumerate(story.get("slides", []), 1):
-        if s.get("image_query"):
-            slots.append((f"s{i:02d}", s["image_query"]))
+        if s.get("image_query") or web.get(f"s{i:02d}"):
+            slots[f"s{i:02d}"] = s.get("image_query", "")
     if not slots:
         return
     cdir = os.path.join(d, "candidates")
     os.makedirs(cdir, exist_ok=True)
     meta = {}
     cache: dict[str, list[dict]] = {}
-    for slot, q in slots:
-        q = q.strip()
+    for slot, q in slots.items():
+        q = (q or "").strip()
+        found = [{"url": u, "source": urlparse(u).netloc.replace("www.", ""), "title": "", "credit": "",
+                  "license": ""} for u in web.get(slot, [])]
         try:
-            if q not in cache:
+            if q and q not in cache:
                 cache[q] = pexels(q, PER_SLOT) + commons(q, PER_SLOT)
                 time.sleep(0.5)
         except Exception as e:
             print(f"[{slot}] 검색 실패 {q!r}: {e}")
             cache[q] = []
         n = 0
-        for c in cache[q]:
-            if n >= PER_SLOT:
+        for c in found + cache.get(q, []):
+            if n >= MAX_PER_SLOT:
                 break
             im = fetch(c["url"])
             if im is None:
