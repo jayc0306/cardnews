@@ -42,8 +42,8 @@ FONT_VF = os.environ.get("FONT_VF") or (_PRETENDARD if os.path.exists(_PRETENDAR
                                         else os.path.join(FONT_DIR, "NotoSansKR-VF.ttf"))
 
 BLACK = (17, 17, 17)
-RED = (206, 17, 38)
-HILITE = (204, 32, 44)
+RED = (251, 28, 139)      # 포인트 색 = azmag 로고 핫핑크
+HILITE = (251, 28, 139)
 NEON = (228, 255, 84)
 KICKER_GRAY = (215, 215, 215)
 GRAY_BG = (235, 235, 237)
