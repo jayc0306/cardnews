@@ -1,4 +1,4 @@
-"""기사 URL → 제목, 본문, 기사 이미지."""
+﻿"""기사 URL → 제목, 본문, 기사 이미지."""
 from __future__ import annotations
 
 import io
@@ -11,7 +11,7 @@ from PIL import Image
 
 UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
                     "(KHTML, like Gecko) Chrome/131.0 Safari/537.36"}
-MIN_SIDE = 500
+MIN_LONG, MIN_SHORT = 600, 250  # 아이콘·로고는 거르고 가로로 긴 기사 사진은 통과
 
 
 TG_RE = re.compile(r"^https?://(?:www\.)?(?:t\.me|telegram\.me)/(?:s/)?([A-Za-z0-9_]{4,})/(\d+)")
@@ -126,7 +126,7 @@ def download_image(u: str) -> Image.Image | None:
         r = requests.get(u, headers=UA, timeout=15)
         r.raise_for_status()
         im = Image.open(io.BytesIO(r.content)).convert("RGB")
-        if min(im.size) < MIN_SIDE:
+        if max(im.size) < MIN_LONG or min(im.size) < MIN_SHORT:
             return None
         return im
     except Exception:
