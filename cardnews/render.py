@@ -64,6 +64,59 @@ def font(weight: int, size: int) -> ImageFont.FreeTypeFont:
     return _cache[key]
 
 
+# ---------------------------------------------------------------- brand logo
+_LOGO = os.environ.get("BRAND_LOGO") or os.path.join(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "assets", "logo.png")
+_logo_cache: dict[tuple[int, bool], Image.Image] = {}
+
+
+def _logo(h: int, light: bool) -> Image.Image | None:
+    """투명 PNG 로고를 높이 h로. light=True 면 검정 부분을 흰색으로(어두운 사진 위), 포인트 색은 유지."""
+    if not os.path.isfile(_LOGO):
+        return None
+    key = (h, light)
+    if key not in _logo_cache:
+        im = Image.open(_LOGO).convert("RGBA")
+        im = im.resize((max(1, round(im.width * h / im.height)), h), Image.LANCZOS)
+        if light:
+            px = im.load()
+            for y in range(im.height):
+                for x in range(im.width):
+                    r, g, b, a = px[x, y]
+                    if a and max(r, g, b) < 90:  # 검정 → 흰색
+                        px[x, y] = (255, 255, 255, a)
+        _logo_cache[key] = im
+    return _logo_cache[key]
+
+
+def brand_mark(c: Image.Image, brand: str, size: int, cy: float, light=True, cx: float | None = None,
+               x: float | None = None, right: float | None = None, weight=800, shadow=False):
+    """로고 파일이 있으면 로고를, 없으면 브랜드 글자를 그린다. size = 글자 크기 기준."""
+    lg = _logo(int(size * 1.25), light)
+    if lg is None:
+        d = ImageDraw.Draw(c)
+        if cx is not None:
+            d.text((cx, cy), brand, font=font(weight, size), fill=WHITE if light else BLACK, anchor="mm")
+        else:
+            tw = font(weight, size).getlength(brand)
+            d.text((right - tw if right is not None else x, cy), brand, font=font(weight, size),
+                   fill=WHITE if light else BLACK, anchor="lm")
+        return
+    w = lg.width
+    left = cx - w / 2 if cx is not None else (right - w if right is not None else x)
+    top = cy - lg.height * 0.42  # 'g' 꼬리 때문에 글자 몸통 중심을 cy 에 맞춤
+    if shadow:
+        sh = Image.new("RGBA", lg.size, (0, 0, 0, 0))
+        sh.putalpha(lg.getchannel("A").point(lambda v: v * 110 // 255))
+        c.paste(sh, (int(left + 2), int(top + 3)), sh)
+    c.paste(lg, (int(left), int(top)), lg)
+
+
+def brand_width(brand: str, size: int, weight=800) -> float:
+    lg = _logo(int(size * 1.25), True)
+    return lg.width if lg is not None else font(weight, size).getlength(brand)
+
+
 # ---------------------------------------------------------------- rich text
 @dataclass
 class Run:
@@ -233,7 +286,7 @@ def story_cover(headline, image, brand, w, h):
     d = ImageDraw.Draw(c)
     b = block(headline, 78, 107, w - 146, w=700, bold_w=800, color=WHITE)
     draw_block(d, b, oy + 1148 - b.span, x=73)
-    d.text((w / 2, oy + 1323), brand, font=font(800, 33), fill=WHITE, anchor="mm")
+    brand_mark(c, brand, 33, oy + 1323, cx=w / 2)
     return c
 
 
@@ -274,11 +327,10 @@ def story_slide(s, image, brand, w, h):
         y = draw_block(d, b, y, cx=w / 2) + int(81 * k)
 
     # 우하단 브랜드 태그
-    f = font(800, 24)
-    tw = f.getlength(brand)
+    tw = brand_width(brand, 24)
     x1, y1 = w, oy + STORY_H - 14
     d.rectangle([x1 - tw - 24, y1 - 48, x1, y1], fill=BLACK)
-    d.text((x1 - tw / 2 - 12, y1 - 24), brand, font=f, fill=WHITE, anchor="mm")
+    brand_mark(c, brand, 24, y1 - 24, cx=x1 - tw / 2 - 12)
     return c
 
 
@@ -304,7 +356,7 @@ def photo_cover(headline, image, brand, kicker, w, h):
     b = block(headline, 78, 119, 960, w=800, bold_w=900, color=WHITE, hilite=True)
     first = oy + 1192 - b.span
     draw_block(d, b, first, cx=w / 2)
-    d.text((w / 2, first - 98), brand, font=font(900, 33), fill=WHITE, anchor="mm")
+    brand_mark(c, brand, 33, first - 98, cx=w / 2, weight=900)
     return grain(c)
 
 
@@ -332,7 +384,7 @@ def photo_slide(s, image, brand, w, h):
     draw_block(d, hd, head_first, cx=w / 2)
     if kk:
         draw_block(d, kk, head_first - 97 - kk.span, cx=w / 2)
-    d.text((w / 2, oy + 1268), brand, font=font(900, 30), fill=WHITE, anchor="mm")
+    brand_mark(c, brand, 30, oy + 1268, cx=w / 2, weight=900)
     return grain(c)
 
 
@@ -341,7 +393,7 @@ def photo_outro(brand, tagline, sub, image, w, h):
     c = cover_crop(image, w, h) if image is not None else Image.new("RGB", (w, h), (26, 26, 28))
     c = Image.blend(c, Image.new("RGB", (w, h)), 0.4)
     d = ImageDraw.Draw(c)
-    d.text((w / 2, oy + 540), brand, font=font(900, 100), fill=WHITE, anchor="mm")
+    brand_mark(c, brand, 100, oy + 540, cx=w / 2, weight=900)
     if tagline:
         draw_block(d, block(f"[[{tagline}]]", 34, 59, 900, w=500, color=WHITE, hilite=True), oy + 659, cx=w / 2)
     if sub:
@@ -361,11 +413,10 @@ def one_card(headline, image, brand, w, h):
     sd = ImageDraw.Draw(sh)
     sb = Block(b.lines, b.size, b.lh, (0, 0, 0, 110))
     draw_block(sd, sb, first + 3, right=w - 70 + 2)
-    draw_block(sd, Block([[Run(brand, 800)]], 34, 40, (0, 0, 0, 110)), oy + 98, x=58)
     c = Image.alpha_composite(c.convert("RGBA"), sh).convert("RGB")
     d = ImageDraw.Draw(c)
     draw_block(d, b, first, right=w - 70)
-    d.text((56, oy + 96), brand, font=font(800, 34), fill=WHITE, anchor="lm")
+    brand_mark(c, brand, 34, oy + 96, x=56, shadow=True)
     return c
 
 
