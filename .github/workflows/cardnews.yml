@@ -1,0 +1,66 @@
+name: cardnews
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"   # 5분마다 텔레그램 확인 (GitHub 사정에 따라 지연될 수 있음)
+  workflow_dispatch:        # Actions 탭에서 수동 실행
+
+concurrency:
+  group: cardnews
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - run: pip install -r requirements.txt
+
+      - name: 텔레그램 확인 + 기사 수집
+        id: poll
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          ALLOWED_CHAT_IDS: ${{ secrets.ALLOWED_CHAT_IDS }}
+          DEFAULT_STYLE: ${{ vars.DEFAULT_STYLE }}
+        run: python scripts/poll.py
+
+      - name: ffmpeg 설치
+        if: steps.poll.outputs.has_jobs == 'true'
+        run: |
+          if ! command -v ffmpeg >/dev/null; then sudo apt-get update -q && sudo apt-get install -y -q ffmpeg; fi
+
+      - uses: actions/setup-node@v4
+        if: steps.poll.outputs.has_jobs == 'true'
+        with:
+          node-version: "22"
+
+      - name: 원고 작성 (Claude Code, 구독 토큰)
+        if: steps.poll.outputs.has_jobs == 'true'
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+        run: |
+          npm install -g @anthropic-ai/claude-code
+          claude -p "$(cat prompts/write_story.md)" \
+            --permission-mode acceptEdits \
+            --allowedTools "Read,Glob,Write,Edit" \
+            --disallowedTools "Bash,WebFetch,WebSearch" \
+            --max-turns 80
+
+      - name: 렌더 + 텔레그램 전송
+        if: always() && steps.poll.outputs.has_jobs == 'true'
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          BRAND_NAME: ${{ vars.BRAND_NAME }}
+          BRAND_TAGLINE: ${{ vars.BRAND_TAGLINE }}
+          BRAND_TAGLINE_SUB: ${{ vars.BRAND_TAGLINE_SUB }}
+        run: python scripts/finish.py

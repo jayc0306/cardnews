@@ -1,0 +1,38 @@
+{
+  "cover_headline": "샘플 표지 헤드라인\n두 줄로 강하게 끊는다",
+  "cover_image_index": 0,
+  "slides": [
+    {
+      "headline": "첫 장은 인물·대상을 소개함.\n[[핵심 단어는 빨간색.]]",
+      "image_index": 1,
+      "labels": [{"text": "2022년 미국행", "pos": "tl"}, {"text": "하루 11시간, 주6일", "pos": "br"}],
+      "fact": "__밑줄 친 사실 문장이 먼저 나옴.__",
+      "body": "이어지는 설명 문장은 **굵은 키워드**로 강조함.",
+      "punch": "마지막 줄은 빨간 결론으로 __끊어서 때림.__",
+      "stat": {"title": "", "before_value": "", "before_label": "", "after_value": "", "after_label": ""},
+      "bg": "white"
+    },
+    {
+      "headline": "숫자 슬라이드는\n[[4.7배로 늘었음.]]",
+      "image_index": 2,
+      "labels": [],
+      "fact": "__비교 수치를 사진 위 박스로 보여줌.__",
+      "body": "같은 해 다른 사례도 함께 나열함.\n**사망자 중 6명이 여성**이었음.",
+      "punch": "숫자가 말해주는 결론.",
+      "stat": {"title": "샘플 지표 발생 건수", "before_value": "158건", "before_label": "2019년", "after_value": "746건", "after_label": "2021년"},
+      "bg": "white"
+    },
+    {
+      "headline": "마지막 장은\n[[연대·여운으로 마무리함.]]",
+      "image_index": 3,
+      "labels": [{"text": "라벨 예시", "pos": "tr"}],
+      "fact": "",
+      "body": "회색 배경으로 톤을 바꿔 끝을 알림.\n__10만 건 넘는 기부.__",
+      "punch": "여러 사람이 이름을 걸었음.",
+      "stat": {"title": "", "before_value": "", "before_label": "", "after_value": "", "after_label": ""},
+      "bg": "gray"
+    }
+  ],
+  "caption": "샘플 캡션입니다.",
+  "hashtags": ["샘플", "카드뉴스"]
+}
