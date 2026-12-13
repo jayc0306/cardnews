@@ -39,7 +39,7 @@ def make_reel(story: dict, images: list, out_dir: str, brand: str, style: str = 
                         prefix="reel", tagline=tagline, tagline_sub=tagline_sub)
     slides = [None] + list(story["slides"]) + ([None] if len(frames) > len(story["slides"]) + 1 else [])
     durs = [_duration(s) for s in slides[:len(frames)]]
-    durs[0] = 2.5  # 표지는 짧게 — 첫 1~2초 훅
+    durs[0] = 2.5 if len(durs) > 1 else 7.0  # 표지는 짧게 — 첫 1~2초 훅 (한 장짜리는 7초)
 
     cmd = [_ffmpeg(), "-y", "-loglevel", "error"]
     for p, d in zip(frames, durs):

@@ -67,7 +67,7 @@ def main():
             with open(sp, encoding="utf-8") as f:
                 story = json.load(f)
             missing = REQUIRED - story.keys()
-            if missing or not story["slides"]:
+            if missing or (not story["slides"] and job["style"] != "one"):
                 raise RuntimeError(f"원고 형식 오류: {missing or 'slides 비어 있음'}")
             for s in story["slides"]:  # 빠진 키 기본값
                 s.setdefault("kicker", ""); s.setdefault("labels", []); s.setdefault("bg", "white")

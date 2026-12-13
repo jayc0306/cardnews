@@ -36,7 +36,7 @@ def set_output(key, value):
 def parse(text: str) -> tuple[str, str | None, str, str]:
     style = DEFAULT_STYLE
     t = text.strip()
-    m = re.match(r"^/(story|photo)\b\s*", t)
+    m = re.match(r"^/(story|photo|one)\b\s*", t)
     if m:
         style, t = m.group(1), t[m.end():]
     u = URL_RE.search(t)
@@ -128,7 +128,7 @@ def main():
         if text == "/start":
             tg.send_message(chat, f"채팅 ID: {chat}\n기사 링크·텔레그램 글 링크를 보내거나, 글을 그대로 전달하면 "
                                   "카드뉴스·릴스를 만들어 드려요.\n"
-                                  "/story 링크 — 흰 배경 스토리형\n/photo 링크 — 풀사진 브리핑형")
+                                  "/story 링크 — 흰 배경 스토리형\n/photo 링크 — 풀사진 브리핑형\n/one 링크 — 사진 한 장 뉴스형")
             continue
         photos = pending_photos.pop(chat, []) + it["photos"]
 
@@ -145,7 +145,7 @@ def main():
             pending_photos[chat] = photos  # 사진만 온 경우 다음 메시지를 기다림
             continue
         style, url, note, full = parse(text)
-        if not url and full == "" and re.match(r"^/(story|photo)$", text):
+        if not url and full == "" and re.match(r"^/(story|photo|one)$", text):
             last = next((j for j in reversed(jobs) if j["chat_id"] == chat), None)
             if last:  # 전달 직후 "/photo" 만 보내면 직전 전달 글의 스타일 변경
                 last["style"] = style

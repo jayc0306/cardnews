@@ -1,4 +1,4 @@
-﻿"""카드뉴스 렌더러 — 레퍼런스 2종을 픽셀 실측해 만든 템플릿.
+"""카드뉴스 렌더러 — 레퍼런스 2종을 픽셀 실측해 만든 템플릿.
 
 측정 방법: 아이폰 스크린샷(가로 588px)의 슬라이드 영역을 1080px 기준으로 ×1.837 환산.
 좌표는 '글자 줄의 세로 중심(center)' 기준. 오차 ±5px.
@@ -152,11 +152,12 @@ def block(text, size, lh, max_w, w=400, bold_w=700, color=BLACK, red=False, red_
     return Block(wrap(parse_markup(text, w, bold_w, red), size, max_w), size, lh, color, red_color, hilite)
 
 
-def draw_block(d: ImageDraw.ImageDraw, b: Block, first_center: float, cx: float | None = None, x: float = 0):
+def draw_block(d: ImageDraw.ImageDraw, b: Block, first_center: float, cx: float | None = None, x: float = 0,
+               right: float | None = None):
     y = first_center
     for line in b.lines:
         lw = line_w(line, b.size)
-        px = cx - lw / 2 if cx is not None else x
+        px = right - lw if right is not None else (cx - lw / 2 if cx is not None else x)
         for r in line:
             f = font(r.weight, b.size)
             tw = f.getlength(r.text.rstrip(" ")) if r is line[-1] else f.getlength(r.text)
@@ -348,8 +349,28 @@ def photo_outro(brand, tagline, sub, image, w, h):
     return grain(c)
 
 
+# ---------------------------------------------------------------- one (한 장 뉴스형)
+def one_card(headline, image, brand, w, h):
+    """사진 한 장 꽉 채움 + 오른쪽 아래 2줄 흰 제목 + 왼쪽 위 작은 브랜드."""
+    oy = (h - PHOTO_H) // 2
+    c = cover_crop(image, w, h, 0.3) if image is not None else Image.new("RGB", (w, h), (30, 30, 32))
+    c = shade(c, (oy + PHOTO_H * 0.5) / h, (oy + PHOTO_H) / h, 170, 1.4)
+    b = block(headline, 80, 108, w - 140, w=700, bold_w=800, color=WHITE)
+    first = oy + 1105 - b.span
+    sh = Image.new("RGBA", (w, h), (0, 0, 0, 0))  # 은은한 글자 그림자
+    sd = ImageDraw.Draw(sh)
+    sb = Block(b.lines, b.size, b.lh, (0, 0, 0, 110))
+    draw_block(sd, sb, first + 3, right=w - 70 + 2)
+    draw_block(sd, Block([[Run(brand, 800)]], 34, 40, (0, 0, 0, 110)), oy + 98, x=58)
+    c = Image.alpha_composite(c.convert("RGBA"), sh).convert("RGB")
+    d = ImageDraw.Draw(c)
+    draw_block(d, b, first, right=w - 70)
+    d.text((56, oy + 96), brand, font=font(800, 34), fill=WHITE, anchor="lm")
+    return c
+
+
 # ---------------------------------------------------------------- entry
-CARD_SIZE = {"story": (1080, STORY_H), "photo": (1080, PHOTO_H)}
+CARD_SIZE = {"story": (1080, STORY_H), "photo": (1080, PHOTO_H), "one": (1080, PHOTO_H)}
 
 
 def load_image(x) -> Image.Image | None:
@@ -370,7 +391,9 @@ def render_all(story: dict, images: list, out_dir: str, brand: str, style: str =
         return load_image(images[i]) if i is not None and 0 <= i < len(images) else None
 
     cover_img = pick(story.get("cover_image_index", 0))
-    if style == "photo":
+    if style == "one":
+        frames = [one_card(story["cover_headline"], cover_img, brand, w, h)]
+    elif style == "photo":
         frames = [photo_cover(story["cover_headline"], cover_img, brand, story.get("cover_kicker") or "Breaking", w, h)]
         frames += [photo_slide(s, pick(s.get("image_index", -1)), brand, w, h) for s in story["slides"]]
         if tagline:
