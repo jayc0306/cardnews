@@ -169,10 +169,12 @@ def main():
         d = os.path.join(WORK, job["id"])
         img_dir = os.path.join(d, "source_images")
         os.makedirs(img_dir, exist_ok=True)
+        stage = "보낸 사진 받기"
         try:
             n = 0
             for fid in job["photos"]:
                 tg.download_file(fid, os.path.join(img_dir, f"{n:02d}.jpg")); n += 1
+            stage = "링크 읽기"
             if job["kind"] == "url":
                 art = fetch_any(job["url"])
                 min_len = 40 if ("t.me/" in job["url"] or "/status/" in job["url"]) else 150
@@ -187,8 +189,15 @@ def main():
             for im in art["images"]:
                 im.save(os.path.join(img_dir, f"{n:02d}.jpg"), quality=90); n += 1
             vids = art.get("videos") or []
+            stage = "영상 내려받기"
             if vids:  # 영상이 있으면 내려받고, 스타일을 따로 안 정했으면 "표지 + 영상" 형식
-                download_video(vids[0]["url"], os.path.join(d, "source.mp4"))
+                for i, vu in enumerate(vids[0].get("urls") or [vids[0]["url"]]):
+                    try:
+                        download_video(vu, os.path.join(d, "source.mp4"))
+                        break
+                    except Exception:
+                        if i == len(vids[0].get("urls") or [1]) - 1:
+                            raise
                 if not job.get("explicit_style") or job["style"] == "one":
                     job["style"] = "video"
             if len(art["body"]) < min_len:
@@ -200,7 +209,9 @@ def main():
             tg.send_message(job["chat_id"], f"접수했어요 ({job['style']}, 이미지 {n}장{', 영상 1개' if vids else ''}). 원고 쓰는 중…")
             ready += 1
         except Exception as e:
-            tg.send_message(job["chat_id"], f"준비 실패: {e}")
+            import traceback
+            traceback.print_exc()
+            tg.send_message(job["chat_id"], f"준비 실패({stage}): {e}\n잠시 뒤 같은 링크를 다시 보내 보세요.")
     set_output("has_jobs", "true" if ready else "false")
 
 

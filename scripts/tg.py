@@ -56,8 +56,16 @@ def send_message(chat_id: int, text: str):
 
 def download_file(file_id: str, dest: str):
     info = _call("getFile", data={"file_id": file_id})
-    r = requests.get(f"{FILE_API}/{info['file_path']}", timeout=60)
-    r.raise_for_status()
+    for attempt in range(3):
+        try:
+            r = requests.get(f"{FILE_API}/{info['file_path']}", timeout=60)
+            r.raise_for_status()
+            break
+        except requests.exceptions.ConnectionError:
+            if attempt == 2:
+                raise
+            import time
+            time.sleep(3)
     with open(dest, "wb") as f:
         f.write(r.content)
 

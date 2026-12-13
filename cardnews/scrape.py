@@ -76,14 +76,32 @@ def fetch_x(url: str, max_images: int = 8) -> dict:
     """X(트위터) 글 → 본문 + 사진 + 영상 주소. 공개 미러 API(fxtwitter, 실패 시 vxtwitter) 사용."""
     user, sid = X_RE.match(url).groups()
     text, author, photos, videos = "", user, [], []
+
+    def get_json(u):
+        import time
+        for attempt in range(3):
+            try:
+                r = requests.get(u, headers=UA, timeout=30)
+                r.raise_for_status()
+                return r
+            except Exception:
+                if attempt == 2:
+                    raise
+                time.sleep(3)
+
     try:
-        r = requests.get(f"https://api.fxtwitter.com/{user}/status/{sid}", headers=UA, timeout=30)
-        r.raise_for_status()
+        r = get_json(f"https://api.fxtwitter.com/{user}/status/{sid}")
         t = r.json()["tweet"]
         text, author = t.get("text", ""), (t.get("author") or {}).get("name") or user
         for m in (t.get("media") or {}).get("all", []):
             if m.get("type") in ("video", "gif"):
-                videos.append({"url": m["url"], "duration": m.get("duration") or 0,
+                mp4 = [v for v in (m.get("variants") or m.get("formats") or [])
+                       if ".mp4" in (v.get("url") or "") and v.get("bitrate")]
+                mp4.sort(key=lambda v: v["bitrate"], reverse=True)
+                # 720p 우선(용량 절반, 카드·릴스엔 충분) → 원본 → 저화질 순으로 시도
+                mid = [v["url"] for v in mp4 if v["bitrate"] <= 2_500_000]
+                urls = mid[:1] + [m["url"]] + mid[1:2]
+                videos.append({"url": urls[0], "urls": urls, "duration": m.get("duration") or 0,
                                "width": m.get("width"), "height": m.get("height")})
             elif m.get("type") == "photo":
                 photos.append(m["url"])
@@ -91,9 +109,10 @@ def fetch_x(url: str, max_images: int = 8) -> dict:
         if q.get("text"):
             text += f"\n\n[인용된 글 @{(q.get('author') or {}).get('screen_name', '')}]\n{q['text']}"
     except Exception:
-        r = requests.get(f"https://api.vxtwitter.com/{user}/status/{sid}", headers=UA, timeout=30)
-        r.raise_for_status()
-        t = r.json()
+        try:
+            t = get_json(f"https://api.vxtwitter.com/{user}/status/{sid}").json()
+        except Exception as e:
+            raise RuntimeError(f"X 글을 불러오지 못했어요({type(e).__name__})") from e
         text, author = t.get("text", ""), t.get("user_name") or user
         for m in t.get("media_extended") or []:
             if m.get("type") in ("video", "gif"):
@@ -106,17 +125,32 @@ def fetch_x(url: str, max_images: int = 8) -> dict:
     return merge_linked_article(art, [u for u in URL_IN_TEXT.findall(text) if "t.co/" not in u])
 
 
-def download_video(u: str, dest: str, max_mb: int = 400) -> str:
-    with requests.get(u, headers=UA, timeout=60, stream=True) as r:
-        r.raise_for_status()
-        n = 0
-        with open(dest, "wb") as f:
-            for chunk in r.iter_content(1 << 20):
-                n += len(chunk)
-                if n > max_mb << 20:
-                    raise ValueError("영상이 너무 커요")
-                f.write(chunk)
-    return dest
+def download_video(u: str, dest: str, max_mb: int = 400, tries: int = 6) -> str:
+    """연결이 끊겨도 받은 데까지 이어받기(Range)로 다시 시도한다."""
+    import time
+    done, err = 0, None
+    open(dest, "wb").close()
+    for attempt in range(tries):
+        try:
+            h = dict(UA, **({"Range": f"bytes={done}-"} if done else {}))
+            with requests.get(u, headers=h, timeout=60, stream=True) as r:
+                r.raise_for_status()
+                if done and r.status_code != 206:  # 이어받기 미지원 → 처음부터
+                    done = 0
+                    open(dest, "wb").close()
+                with open(dest, "ab") as f:
+                    for chunk in r.iter_content(1 << 20):
+                        done += len(chunk)
+                        if done > max_mb << 20:
+                            raise ValueError("영상이 너무 커요(400MB 초과)")
+                        f.write(chunk)
+            return dest
+        except ValueError:
+            raise
+        except Exception as e:
+            err = e
+            time.sleep(2 + attempt * 2)
+    raise RuntimeError(f"영상 내려받기 실패({type(err).__name__})")
 
 
 def fetch_any(url: str) -> dict:
