@@ -112,9 +112,10 @@ def fetch_article(url: str, max_images: int = 12) -> dict:
             urls.append(urljoin(url, src))
     seen, images = set(), []
     for u in urls:
-        if u in seen or len(images) >= max_images:
+        key = u.split("?")[0]
+        if key in seen or len(images) >= max_images:
             continue
-        seen.add(u)
+        seen.add(key)
         im = download_image(u)
         if im is not None:
             images.append(im)
