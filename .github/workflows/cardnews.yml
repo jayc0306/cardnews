@@ -56,6 +56,27 @@ jobs:
             --disallowedTools "Bash,WebFetch,WebSearch" \
             --max-turns 80
 
+      - name: 사진 후보 검색 (Wikimedia Commons / Pexels)
+        if: steps.poll.outputs.has_jobs == 'true'
+        continue-on-error: true
+        env:
+          PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
+        run: python scripts/find_images.py
+
+      - name: 사진 고르기 (Claude Code)
+        if: steps.poll.outputs.has_jobs == 'true'
+        continue-on-error: true
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+        run: |
+          if ls work/*/candidates.json >/dev/null 2>&1; then
+            claude -p "$(cat prompts/pick_images.md)" \
+              --permission-mode acceptEdits \
+              --allowedTools "Read,Glob,Write" \
+              --disallowedTools "Bash,Edit,WebFetch,WebSearch" \
+              --max-turns 80
+          fi
+
       - name: 렌더 + 텔레그램 전송
         if: always() && steps.poll.outputs.has_jobs == 'true'
         env:

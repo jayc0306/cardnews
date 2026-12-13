@@ -75,11 +75,29 @@ def fetch_any(url: str) -> dict:
     return fetch_article(url)
 
 
+def _get_html(url: str) -> str:
+    """직접 접속 → 실패(해외 서버 IP 차단 등)하면 리더 서비스(r.jina.ai)를 거쳐 같은 HTML을 받는다."""
+    err = None
+    for _ in range(2):
+        try:
+            r = requests.get(url, headers=UA, timeout=20)
+            r.raise_for_status()
+            r.encoding = r.apparent_encoding or r.encoding
+            if len(r.text) > 2000:
+                return r.text
+        except Exception as e:
+            err = e
+    try:
+        r = requests.get("https://r.jina.ai/" + url, headers={"X-Return-Format": "html"}, timeout=60)
+        r.raise_for_status()
+        r.encoding = "utf-8"
+        return r.text
+    except Exception as e:
+        raise RuntimeError(f"기사 페이지를 열 수 없어요 ({type(err or e).__name__}). 본문을 붙여 보내 주세요.") from e
+
+
 def fetch_article(url: str, max_images: int = 12) -> dict:
-    r = requests.get(url, headers=UA, timeout=20)
-    r.raise_for_status()
-    r.encoding = r.apparent_encoding or r.encoding
-    soup = BeautifulSoup(r.text, "html.parser")
+    soup = BeautifulSoup(_get_html(url), "html.parser")
 
     def meta(prop):
         tag = soup.find("meta", attrs={"property": prop}) or soup.find("meta", attrs={"name": prop})
@@ -116,15 +134,16 @@ def fetch_article(url: str, max_images: int = 12) -> dict:
         if key in seen or len(images) >= max_images:
             continue
         seen.add(key)
-        im = download_image(u)
+        im = download_image(u, referer=url)
         if im is not None:
             images.append(im)
     return {"url": url, "title": title, "body": body[:20000], "images": images}
 
 
-def download_image(u: str) -> Image.Image | None:
+def download_image(u: str, referer: str = "") -> Image.Image | None:
     try:
-        r = requests.get(u, headers=UA, timeout=15)
+        h = dict(UA, Referer=referer) if referer else UA
+        r = requests.get(u, headers=h, timeout=15)
         r.raise_for_status()
         im = Image.open(io.BytesIO(r.content)).convert("RGB")
         if max(im.size) < MIN_LONG or min(im.size) < MIN_SHORT:

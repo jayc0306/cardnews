@@ -16,6 +16,39 @@ WORK = os.path.join(ROOT, "work")
 REQUIRED = {"cover_headline", "slides", "caption", "hashtags"}
 
 
+def apply_picks(d: str, story: dict) -> list[str]:
+    """picks.json(Claude가 고른 검색 사진)을 source_images 뒤에 붙이고 해당 장의 image_index 로 넣는다.
+    사진 출처 표기 목록을 돌려준다."""
+    pp, cp = os.path.join(d, "picks.json"), os.path.join(d, "candidates.json")
+    if not (os.path.isfile(pp) and os.path.isfile(cp)):
+        return []
+    with open(pp, encoding="utf-8") as f:
+        picks = json.load(f)
+    with open(cp, encoding="utf-8") as f:
+        meta = json.load(f)
+    img_dir = os.path.join(d, "source_images")
+    os.makedirs(img_dir, exist_ok=True)
+    n = len(os.listdir(img_dir))
+    credits = []
+    for slot, name in picks.items():
+        src = os.path.join(d, "candidates", os.path.basename(name or ""))
+        if not name or name not in meta or not os.path.isfile(src):
+            continue
+        if slot == "cover":
+            story["cover_image_index"] = n
+        elif slot.startswith("s") and slot[1:].isdigit() and 1 <= int(slot[1:]) <= len(story["slides"]):
+            story["slides"][int(slot[1:]) - 1]["image_index"] = n
+        else:
+            continue
+        shutil.copy(src, os.path.join(img_dir, f"{n:02d}.jpg"))
+        n += 1
+        m = meta[name]
+        c = f"{m['source']}" + (f" / {m['credit']}" if m.get("credit") else "") + (f" ({m['license']})" if m.get("license") else "")
+        if c not in credits:
+            credits.append(c)
+    return credits
+
+
 def main():
     if not os.path.isdir(WORK):
         return
@@ -41,6 +74,11 @@ def main():
                 s.setdefault("stat", {}); s.setdefault("image_index", -1)
                 for k in ("fact", "body", "punch"):
                     s.setdefault(k, "")
+            try:
+                credits = apply_picks(d, story)
+            except Exception:
+                traceback.print_exc()
+                credits = []
             with open(sp, "w", encoding="utf-8") as f:
                 json.dump(story, f, ensure_ascii=False, indent=2)
 
@@ -48,7 +86,10 @@ def main():
             tg.send_documents(chat, r["cards"])
             if r["reel"]:
                 tg.send_document(chat, r["reel"], caption="릴스 (음악은 인스타 업로드 때 추가)")
-            caption = story["caption"].strip() + "\n\n" + " ".join(
+            caption = story["caption"].strip()
+            if credits:
+                caption += "\n\n사진: " + ", ".join(credits)
+            caption += "\n\n" + " ".join(
                 "#" + h.lstrip("#").replace(" ", "") for h in story["hashtags"])
             tg.send_message(chat, caption)
         except Exception as e:

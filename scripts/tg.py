@@ -16,7 +16,17 @@ FILE_API = f"https://api.telegram.org/file/bot{TOKEN}"
 
 
 def _call(method: str, timeout=60, **kw):
-    r = requests.post(f"{API}/{method}", timeout=timeout, **kw)
+    for attempt in range(3):  # 일시적인 연결 끊김은 다시 시도
+        try:
+            for f in (kw.get("files") or {}).values():
+                f[1].seek(0)
+            r = requests.post(f"{API}/{method}", timeout=timeout, **kw)
+            break
+        except requests.exceptions.ConnectionError:
+            if attempt == 2:
+                raise
+            import time
+            time.sleep(3)
     data = r.json()
     if not data.get("ok"):
         desc = data.get("description")
