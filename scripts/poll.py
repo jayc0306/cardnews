@@ -22,8 +22,17 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WORK = os.path.join(ROOT, "work")
 URL_RE = re.compile(r"https?://\S+")
 ALLOWED = {int(x) for x in re.findall(r"-?\d{5,}", os.environ.get("ALLOWED_CHAT_IDS", ""))}
-ALIAS = {"card": "story", "reel": "one"}
+# 앞에 붙이는 말 → 형식.  카드뉴스(여러 장) / 표지(한 장+게시글) / 릴스(영상) / photo(숨김: 풀사진 브리핑)
+ALIAS = {"card": "story", "story": "story", "카드": "story", "카드뉴스": "story",
+         "cover": "one", "one": "one", "표지": "one",
+         "reel": "reel", "릴스": "reel", "photo": "photo"}
+CMD_RE = re.compile(r"^/?(카드뉴스|카드|표지|릴스|card|story|cover|one|reel|photo)(?=\s|$)\s*", re.I)
 DEFAULT_STYLE = os.environ.get("DEFAULT_STYLE") or "story"
+HELP = ("링크(기사·X·텔레그램)나 본문을 보내 주세요. 앞에 한 단어를 붙이면 형식이 바뀌어요.\n\n"
+        "링크만 → 자동 (영상 있으면 릴스 세트, 없으면 카드뉴스)\n"
+        "카드 링크 → 카드뉴스 여러 장\n"
+        "표지 링크 → 표지 한 장 + 게시글\n"
+        "릴스 링크 → 표지 + 영상 카드 + 릴스 + 릴스 커버 (영상 있는 링크)")
 
 
 def set_output(key, value):
@@ -37,9 +46,9 @@ def set_output(key, value):
 def parse(text: str) -> tuple[str, str | None, str, str]:
     style = DEFAULT_STYLE
     t = text.strip()
-    m = re.match(r"^/(story|photo|one|card|reel)\b\s*", t)
+    m = CMD_RE.match(t)
     if m:
-        style, t = ALIAS.get(m.group(1), m.group(1)), t[m.end():]
+        style, t = ALIAS[m.group(1).lower()], t[m.end():]
     u = URL_RE.search(t)
     url = u.group(0) if u else None
     rest = URL_RE.sub("", t).strip() if url else t
@@ -126,10 +135,8 @@ def main():
     jobs: list[dict] = []
     for it in items:
         chat, text = it["chat"], it["text"].strip()
-        if text == "/start":
-            tg.send_message(chat, f"채팅 ID: {chat}\n기사 링크·텔레그램 글 링크를 보내거나, 글을 그대로 전달하면 "
-                                  "카드뉴스·릴스를 만들어 드려요.\n"
-                                  "링크만 — 카드뉴스(여러 장)\n/reel 링크 — 릴스형(사진 한 장 + 제목)")
+        if text in ("/start", "/help", "도움말"):
+            tg.send_message(chat, f"채팅 ID: {chat}\n\n{HELP}")
             continue
         photos = pending_photos.pop(chat, []) + it["photos"]
 
@@ -146,18 +153,18 @@ def main():
             pending_photos[chat] = photos  # 사진만 온 경우 다음 메시지를 기다림
             continue
         style, url, note, full = parse(text)
-        if not url and full == "" and re.match(r"^/(story|photo|one|card|reel)$", text):
+        if not url and full == "" and CMD_RE.match(text.strip()):
             last = next((j for j in reversed(jobs) if j["chat_id"] == chat), None)
             if last:  # 전달 직후 "/photo" 만 보내면 직전 전달 글의 스타일 변경
                 last["style"] = style
             continue
         if not url and len(full) < 300:
-            tg.send_message(chat, "기사 링크, 텔레그램 글 링크, 300자 이상의 본문, 또는 전달 메시지를 보내 주세요.")
+            tg.send_message(chat, HELP)
             continue
         jobs.append({"id": str(it["update_id"]), "chat_id": chat, "style": style,
                      "kind": "url" if url else "text", "url": url, "note": note if url else "",
                      "text": None if url else full, "source": "", "links": it["links"], "photos": photos,
-                     "explicit_style": text.strip().startswith("/")})
+                     "explicit_style": bool(CMD_RE.match(text.strip()))})
 
     tg.ack(updates[-1]["update_id"])
     for chat, ph in pending_photos.items():
@@ -198,8 +205,18 @@ def main():
                     except Exception:
                         if i == len(vids[0].get("urls") or [1]) - 1:
                             raise
-                if not job.get("explicit_style") or job["style"] == "one":
-                    job["style"] = "video"
+                if not job.get("explicit_style") or job["style"] == "reel":
+                    job["style"] = "video"  # 표지 + 영상 카드 + 릴스
+                elif n == 0:  # 카드뉴스·표지로 달라고 했는데 사진이 없으면 영상에서 장면을 뽑아 씀
+                    from cardnews.video import frame_at, probe
+                    dur = probe(os.path.join(d, "source.mp4"))["dur"] or 10
+                    for frac in (0.15, 0.35, 0.55, 0.75):
+                        fr = frame_at(os.path.join(d, "source.mp4"), dur * frac)
+                        if fr.width > fr.height:
+                            fr = fr.crop((0, 0, fr.width, int(fr.height * 0.8)))
+                        fr.save(os.path.join(img_dir, f"{n:02d}.jpg"), quality=90); n += 1
+            if job["style"] == "reel":  # 영상 없는 릴스 요청 → 표지 한 장 + 7초 릴스
+                job["style"] = "one"
             if len(art["body"]) < min_len:
                 raise ValueError("본문을 가져오지 못했어요. 글을 봇에게 전달하거나 본문을 붙여 보내 주세요.")
             with open(os.path.join(d, "article.md"), "w", encoding="utf-8") as f:
