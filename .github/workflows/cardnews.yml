@@ -3,13 +3,15 @@ name: cardnews
 # 상시 대기 봇: 한 번 실행되면 약 5시간 30분 동안 텔레그램을 기다리며 오는 즉시 처리하고,
 # 끝날 때 스스로 다음 실행을 이어 붙인다. 혹시 끊기면 매시 정각 예약 실행이 다시 살린다.
 on:
+  push:              # 코드가 바뀌면 최신 코드로 바로 다시 켜짐 (손으로 누를 필요 없음)
+    branches: [main]
   schedule:
     - cron: "7 * * * *"
   workflow_dispatch:
 
 concurrency:
   group: cardnews
-  cancel-in-progress: false
+  cancel-in-progress: ${{ github.event_name == 'push' }}   # 새 코드가 올라오면 옛 실행을 끄고 교체
 
 permissions:
   contents: read
