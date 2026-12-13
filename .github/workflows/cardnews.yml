@@ -1,9 +1,11 @@
 name: cardnews
 
+# 상시 대기 봇: 한 번 실행되면 약 5시간 30분 동안 텔레그램을 기다리며 오는 즉시 처리하고,
+# 끝날 때 스스로 다음 실행을 이어 붙인다. 혹시 끊기면 매시 정각 예약 실행이 다시 살린다.
 on:
   schedule:
-    - cron: "*/5 * * * *"   # 5분마다 텔레그램 확인 (GitHub 사정에 따라 지연될 수 있음)
-  workflow_dispatch:        # Actions 탭에서 수동 실행
+    - cron: "7 * * * *"
+  workflow_dispatch:
 
 concurrency:
   group: cardnews
@@ -11,11 +13,12 @@ concurrency:
 
 permissions:
   contents: read
+  actions: write   # 다음 실행 이어 붙이기용
 
 jobs:
   run:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 355
     steps:
       - uses: actions/checkout@v4
 
@@ -26,80 +29,31 @@ jobs:
 
       - run: pip install -r requirements.txt
 
-      - name: 텔레그램 확인 + 기사 수집
-        id: poll
+      - name: ffmpeg 설치
+        run: |
+          if ! command -v ffmpeg >/dev/null; then sudo apt-get update -q && sudo apt-get install -y -q ffmpeg; fi
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Claude Code 설치
+        run: npm install -g @anthropic-ai/claude-code
+
+      - name: 상시 대기 (텔레그램 → 카드뉴스·릴스)
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           ALLOWED_CHAT_IDS: ${{ secrets.ALLOWED_CHAT_IDS }}
           DEFAULT_STYLE: ${{ vars.DEFAULT_STYLE }}
-        run: python scripts/poll.py
-
-      - name: ffmpeg 설치
-        if: steps.poll.outputs.has_jobs == 'true'
-        run: |
-          if ! command -v ffmpeg >/dev/null; then sudo apt-get update -q && sudo apt-get install -y -q ffmpeg; fi
-
-      - name: 영상 장면 목록 만들기
-        if: steps.poll.outputs.has_jobs == 'true'
-        continue-on-error: true
-        run: python scripts/prep_video.py
-
-      - uses: actions/setup-node@v4
-        if: steps.poll.outputs.has_jobs == 'true'
-        with:
-          node-version: "22"
-
-      - name: 원고 작성 (Claude Code, 구독 토큰)
-        if: steps.poll.outputs.has_jobs == 'true'
-        env:
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-        run: |
-          npm install -g @anthropic-ai/claude-code
-          claude -p "$(cat prompts/write_story.md)" \
-            --permission-mode acceptEdits \
-            --allowedTools "Read,Glob,Write,Edit" \
-            --disallowedTools "Bash,WebFetch,WebSearch" \
-            --max-turns 80
-
-      - name: 사진 웹 검색 (Claude Code)
-        if: steps.poll.outputs.has_jobs == 'true'
-        continue-on-error: true
-        timeout-minutes: 12
-        env:
-          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-        run: |
-          claude -p "$(cat prompts/search_images.md)" \
-            --permission-mode acceptEdits \
-            --allowedTools "Read,Glob,Write,WebSearch,WebFetch" \
-            --disallowedTools "Bash,Edit" \
-            --max-turns 120
-
-      - name: 사진 후보 내려받기 (웹 + Wikimedia Commons / Pexels)
-        if: steps.poll.outputs.has_jobs == 'true'
-        continue-on-error: true
-        env:
           PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
-        run: python scripts/find_images.py
-
-      - name: 사진 고르기 (Claude Code)
-        if: steps.poll.outputs.has_jobs == 'true'
-        continue-on-error: true
-        env:
-          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-        run: |
-          if ls work/*/candidates.json >/dev/null 2>&1; then
-            claude -p "$(cat prompts/pick_images.md)" \
-              --permission-mode acceptEdits \
-              --allowedTools "Read,Glob,Write" \
-              --disallowedTools "Bash,Edit,WebFetch,WebSearch" \
-              --max-turns 80
-          fi
-
-      - name: 렌더 + 텔레그램 전송
-        if: always() && steps.poll.outputs.has_jobs == 'true'
-        env:
-          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           BRAND_NAME: ${{ vars.BRAND_NAME }}
           BRAND_TAGLINE: ${{ vars.BRAND_TAGLINE }}
           BRAND_TAGLINE_SUB: ${{ vars.BRAND_TAGLINE_SUB }}
-        run: python scripts/finish.py
+          RUN_MINUTES: "330"
+        run: python scripts/loop.py
+
+      - name: 다음 실행 이어 붙이기   # 정상 종료했을 때만 (실패가 무한 반복되지 않게)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run cardnews.yml --repo "${{ github.repository }}" --ref "${{ github.ref_name }}"

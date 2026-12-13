@@ -36,11 +36,11 @@ def _call(method: str, timeout=60, **kw):
     return data["result"]
 
 
-def get_updates(offset: int | None = None) -> list[dict]:
-    params = {"timeout": 0, "allowed_updates": json.dumps(["message"])}
+def get_updates(offset: int | None = None, wait: int = 0) -> list[dict]:
+    params = {"timeout": wait, "allowed_updates": json.dumps(["message"])}
     if offset is not None:
         params["offset"] = offset
-    return _call("getUpdates", data=params)
+    return _call("getUpdates", timeout=wait + 30, data=params)
 
 
 def ack(last_update_id: int):

@@ -213,6 +213,7 @@ def main():
             traceback.print_exc()
             tg.send_message(job["chat_id"], f"준비 실패({stage}): {e}\n잠시 뒤 같은 링크를 다시 보내 보세요.")
     set_output("has_jobs", "true" if ready else "false")
+    return ready
 
 
 if __name__ == "__main__":
