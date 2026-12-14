@@ -63,6 +63,27 @@ def apply_picks(d: str, story: dict) -> list[str]:
     return credits
 
 
+def fit_to_photos(d: str, story: dict) -> int:
+    """사진 없는 장이 나가지 않게: 안 쓴 사진을 먼저 채워 넣고, 그래도 없는 장은 뺀다. 뺀 장 수를 돌려준다."""
+    img_dir = os.path.join(d, "source_images")
+    n = len(os.listdir(img_dir)) if os.path.isdir(img_dir) else 0
+    ok = lambda i: isinstance(i, int) and 0 <= i < n  # noqa: E731
+    slides = story.get("slides") or []
+    used = {story.get("cover_image_index")} | {s.get("image_index") for s in slides}
+    spare = [i for i in range(n) if i not in used]
+    for s in slides:
+        if not ok(s.get("image_index")) and spare:
+            s["image_index"] = spare.pop(0)
+    last_gray = bool(slides) and slides[-1].get("bg") == "gray"
+    keep = [s for s in slides if ok(s.get("image_index"))]
+    if keep and last_gray:
+        keep[-1]["bg"] = "gray"
+    story["slides"] = keep
+    if not ok(story.get("cover_image_index")) and n:
+        story["cover_image_index"] = 0
+    return len(slides) - len(keep)
+
+
 def _norm(s: str) -> str:
     return re.sub(r"\[\[|\]\]|\*\*|__|\s", "", s or "")
 
@@ -137,6 +158,12 @@ def main():
             except Exception:
                 traceback.print_exc()
                 credits = []
+            if job["style"] in ("story", "photo"):
+                dropped = fit_to_photos(d, story)
+                if dropped:
+                    print(f"사진 없는 장 {dropped}개 뺌")
+                if not story["slides"]:  # 쓸 사진이 하나도 없으면 표지 한 장 + 게시글로
+                    job["style"] = "one"
             with open(sp, "w", encoding="utf-8") as f:
                 json.dump(story, f, ensure_ascii=False, indent=2)
 
