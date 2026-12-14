@@ -264,15 +264,31 @@ def label(d, text, x, y_center, anchor_right=False):
 
 def stat_box(d, stat, box):
     x0, y0, x1, y1 = box
-    bw, bh = 520, 170
+    bv, av = stat.get("before_value", ""), stat.get("after_value", "")
+    bl, al = stat.get("before_label", ""), stat.get("after_label", "")
+    maxw = (x1 - x0) - 40
+    # 글자 실제 폭을 재서 상자 크기를 정하고, 넘치면 글자를 줄인다 (숫자끼리 겹치지 않게)
+    for k in (1.0, 0.9, 0.8, 0.7, 0.6, 0.5):
+        fb, fa, fl = font(500, int(44 * k)), font(800, int(70 * k)), font(400, 17)
+        wb = max(d.textlength(bv, font=fb), d.textlength(bl, font=fl)) if (bv or bl) else 0
+        wa = max(d.textlength(av, font=fa), d.textlength(al, font=fl))
+        gap = 56 if wb else 0
+        bw = max(520, wb + gap + wa + 80, d.textlength(stat.get("title", ""), font=font(700, 20)) + 60)
+        if bw <= maxw:
+            break
+    bw = min(bw, maxw)
+    bh = 170
     bx, by = (x0 + x1 - bw) / 2, (y0 + y1 - bh) / 2
     d.rectangle([bx, by, bx + bw, by + bh], fill=WHITE)
     d.text(((x0 + x1) / 2, by + 30), stat.get("title", ""), font=font(700, 20), fill=BLACK, anchor="mm")
-    cl, cr = bx + bw * 0.28, bx + bw * 0.66
-    d.text((cl, by + 102), stat.get("before_value", ""), font=font(500, 44), fill=BLACK, anchor="mm")
-    d.text((cr, by + 98), stat.get("after_value", ""), font=font(800, 70), fill=RED, anchor="mm")
-    d.text((cl, by + 146), stat.get("before_label", ""), font=font(400, 17), fill=(110, 110, 110), anchor="mm")
-    d.text((cr, by + 146), stat.get("after_label", ""), font=font(400, 17), fill=(110, 110, 110), anchor="mm")
+    inner = wb + gap + wa
+    sx = bx + (bw - inner) / 2
+    cl, cr = sx + wb / 2, sx + wb + gap + wa / 2
+    if wb:
+        d.text((cl, by + 102), bv, font=fb, fill=BLACK, anchor="mm")
+        d.text((cl, by + 146), bl, font=fl, fill=(110, 110, 110), anchor="mm")
+    d.text((cr, by + 98), av, font=fa, fill=RED, anchor="mm")
+    d.text((cr, by + 146), al, font=fl, fill=(110, 110, 110), anchor="mm")
 
 
 # ---------------------------------------------------------------- story (dy1형)
