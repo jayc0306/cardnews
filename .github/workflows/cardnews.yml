@@ -11,7 +11,7 @@ on:
 
 concurrency:
   group: cardnews
-  cancel-in-progress: ${{ github.event_name == 'push' }}   # 새 코드가 올라오면 옛 실행을 끄고 교체
+  cancel-in-progress: true   # 새 코드가 올라오면 돌던 봇이 하던 일을 끝내고 스스로 물러남(loop.py)   # 새 코드가 올라오면 옛 실행을 끄고 교체
 
 permissions:
   contents: read
@@ -42,6 +42,13 @@ jobs:
         with:
           node-version: "22"
 
+      - name: 지난 결과물 기억 불러오기
+        uses: actions/cache/restore@v4
+        with:
+          path: done
+          key: done-${{ github.run_id }}
+          restore-keys: done-
+
       - name: Claude Code 설치
         run: npm install -g @anthropic-ai/claude-code
 
@@ -58,9 +65,20 @@ jobs:
           YT_COOKIES: ${{ secrets.YT_COOKIES }}
           YT_PROXY: ${{ secrets.YT_PROXY }}
           RUN_MINUTES: "330"
-        run: python scripts/loop.py
+          GH_TOKEN: ${{ github.token }}
+        id: loop
+        run: mkdir -p done && touch done/.keep && python scripts/loop.py
+
+      - name: 결과물 기억 저장
+        if: always()
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: done
+          key: done-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: 다음 실행 이어 붙이기   # 정상 종료했을 때만 (실패가 무한 반복되지 않게)
+        if: steps.loop.outputs.newcode != 'true'   # 새 코드로 넘어가는 중이면 이미 다음 실행이 대기 중
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh workflow run cardnews.yml --repo "${{ github.repository }}" --ref "${{ github.ref_name }}"

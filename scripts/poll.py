@@ -256,7 +256,8 @@ def main():
                 jobs.append({"id": str(it["update_id"]), "chat_id": chat, "kind": "revise",
                              "request": text, "photos": photos})
             else:
-                tg.send_message(chat, HELP)
+                tg.send_message(chat, "고칠 결과물을 기억하고 있지 않아요(예전 결과물이거나 봇이 다시 켜졌어요).\n"
+                                      "링크나 글을 다시 보내 주세요. 원하는 제목은 \"제목: …\" 줄로 같이 보내면 돼요.\n\n" + HELP)
             continue
         title = ""
         tm = TITLE_RE.search(note) if url else None

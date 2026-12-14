@@ -19,10 +19,36 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RUN_MINUTES = float(os.environ.get("RUN_MINUTES", "330"))
 
 
+def newer_code() -> bool:
+    """main 에 새 커밋이 올라왔는지(올라왔으면 하던 일 끝낸 뒤 물러나 새 코드 실행에 자리를 넘김)."""
+    repo, sha, ref = os.environ.get("GITHUB_REPOSITORY"), os.environ.get("GITHUB_SHA"), os.environ.get("GITHUB_REF_NAME", "main")
+    if not (repo and sha):
+        return False
+    try:
+        import requests
+        h = {"Accept": "application/vnd.github.sha"}
+        if os.environ.get("GH_TOKEN"):
+            h["Authorization"] = f"Bearer {os.environ['GH_TOKEN']}"
+        r = requests.get(f"https://api.github.com/repos/{repo}/commits/{ref}", headers=h, timeout=15)
+        return r.ok and r.text.strip() != sha
+    except Exception:
+        return False
+
+
 def main():
     end = time.time() + RUN_MINUTES * 60
     print(f"대기 시작 ({RUN_MINUTES:.0f}분)", flush=True)
+    last_check = 0.0
     while time.time() < end:
+        if time.time() - last_check > 120:
+            last_check = time.time()
+            if newer_code():
+                print("새 코드가 올라옴 → 하던 일 없음, 새 실행에 자리 넘김", flush=True)
+                out = os.environ.get("GITHUB_OUTPUT")
+                if out:
+                    with open(out, "a") as f:
+                        f.write("newcode=true\n")
+                return
         try:
             # 새 메시지가 올 때까지 최대 50초 기다림 (확인만, 지우지 않음)
             if not tg.get_updates(wait=50):
