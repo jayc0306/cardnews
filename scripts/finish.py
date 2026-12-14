@@ -201,8 +201,12 @@ def main():
             caption = story["caption"].strip()
             if credits:
                 caption += "\n\n사진: " + ", ".join(credits)
-            caption += "\n\n" + " ".join(
-                "#" + h.lstrip("#").replace(" ", "") for h in story["hashtags"])
+            tags = []
+            for h in story["hashtags"]:  # 인스타 해시태그는 5개까지
+                h = "#" + h.lstrip("#").replace(" ", "")
+                if len(h) > 1 and h not in tags:
+                    tags.append(h)
+            caption += "\n\n" + " ".join(tags[:5])
             tg.send_message(chat, caption)
             if not job.get("revise"):
                 tg.send_message(chat, "고칠 게 있으면 링크 없이 말로 보내 주세요. (예: 제목 바꿔줘 / 자막 더 짧게 / 영상 30초부터)")
