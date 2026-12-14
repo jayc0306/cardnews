@@ -63,14 +63,16 @@ def make_reel(story: dict, images: list, out_dir: str, brand: str, style: str = 
         prev = out
     total = sum(durs) - FADE * (len(durs) - 1)
 
+    if not bgm:  # 소리 트랙이 아예 없는 영상은 인스타 업로드 오류가 나는 경우가 있어 무음 트랙을 넣음
+        cmd += ["-f", "lavfi", "-t", f"{total:.2f}", "-i", "anullsrc=r=48000:cl=stereo"]
+        parts.append(f"[{len(durs)}:a]anull[a]")
     if bgm:
         a = len(durs)
         parts.append(f"[{a}:a]atrim=0:{total:.2f},afade=t=in:d=0.5,afade=t=out:st={total - 1.5:.2f}:d=1.5,volume=0.8[a]")
 
     out_path = os.path.join(out_dir, "reel.mp4")
     cmd += ["-filter_complex", ";".join(parts), "-map", f"[{prev}]"]
-    if bgm:
-        cmd += ["-map", "[a]", "-c:a", "aac", "-b:a", "192k"]
+    cmd += ["-map", "[a]", "-c:a", "aac", "-b:a", "192k"]
     cmd += ["-c:v", "libx264", "-preset", "medium", "-crf", "20", "-pix_fmt", "yuv420p",
             "-r", str(FPS), "-t", f"{total:.2f}", "-movflags", "+faststart", out_path]
     subprocess.run(cmd, check=True)

@@ -83,9 +83,19 @@ def _clip(story: dict, dur: float) -> tuple[float, float]:
     return s, e
 
 
+def _has_audio(video: str) -> bool:
+    out = subprocess.run([_bin("ffprobe"), "-v", "error", "-select_streams", "a", "-show_entries", "stream=index",
+                          "-of", "csv=p=0", video], capture_output=True, text=True).stdout
+    return bool(out.strip())
+
+
 def _encode(cmd_inputs: list[str], fc: str, out: str, t: float):
+    amap = "0:a"
+    if not _has_audio(cmd_inputs[cmd_inputs.index("-i") + 1]):  # 소리 없는 원본 → 무음 트랙(인스타 업로드 오류 방지)
+        cmd_inputs = cmd_inputs + ["-f", "lavfi", "-t", f"{t:.2f}", "-i", "anullsrc=r=48000:cl=stereo"]
+        amap = f"{cmd_inputs.count('-i') - 1}:a"
     cmd = [_bin("ffmpeg"), "-y", "-loglevel", "error"] + cmd_inputs + [
-        "-filter_complex", fc, "-map", "[out]", "-map", "0:a?", "-t", f"{t:.2f}",
+        "-filter_complex", fc, "-map", "[out]", "-map", amap, "-t", f"{t:.2f}",
         "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p", "-r", "30",
         "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", out]
     subprocess.run(cmd, check=True)
