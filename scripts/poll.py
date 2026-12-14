@@ -150,7 +150,13 @@ def collect_items(updates: list[dict]) -> list[dict]:
                 it["text"] = (it["text"] + "\n" + text).strip()
             it["links"] += _links(msg)
             continue
+        rep = msg.get("reply_to_message") or {}
+        rdoc = rep.get("document") or rep.get("video") or {}
+        origin_user = (msg.get("forward_origin") or {}).get("sender_user") or msg.get("forward_from") or {}
+        mdoc = msg.get("document") or msg.get("video") or {}
         it = {"update_id": up["update_id"], "chat": chat, "text": text, "photos": [pid] if pid else [],
+              "reply_mid": rep.get("message_id"), "reply_file": rdoc.get("file_unique_id", ""),
+              "bot_forward": mdoc.get("file_unique_id", "") if origin_user.get("is_bot") else None,
               "links": _links(msg), "forwarded": bool(msg.get("forward_origin") or msg.get("forward_date")),
               "source": _source(msg)}
         items.append(it)
@@ -159,11 +165,59 @@ def collect_items(updates: list[dict]) -> list[dict]:
     return items
 
 
+def _index(chat) -> dict:
+    try:
+        with open(os.path.join(DONE, str(chat), "index.json"), encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:
+        return {"order": [], "msg": {}, "file": {}}
+
+
+def find_target(chat, mid=None, fid="") -> str | None:
+    """답장한 메시지·전달한 파일이 어떤 결과물인지. 못 찾으면 None."""
+    idx = _index(chat)
+    jid = idx["msg"].get(str(mid)) if mid else None
+    jid = jid or (idx["file"].get(fid) if fid else None)
+    return jid if jid and os.path.isdir(os.path.join(DONE, str(chat), "jobs", jid)) else None
+
+
+def latest_job(chat) -> str | None:
+    idx = _index(chat)
+    for jid in reversed(idx["order"]):
+        if os.path.isdir(os.path.join(DONE, str(chat), "jobs", jid)):
+            return jid
+    return None
+
+
+TARGET = os.path.join(ROOT, "pending_target.json")  # 결과물을 전달해 "이거 고쳐" 할 때 (2분 유효)
+
+
+def _pending_target(chat, jid=None):
+    import time
+    try:
+        with open(TARGET, encoding="utf-8") as f:
+            data = json.load(f)
+    except Exception:
+        data = {}
+    if jid:
+        data[str(chat)] = [jid, time.time()]
+        v = None
+    else:
+        v = data.pop(str(chat), None)
+    with open(TARGET, "w", encoding="utf-8") as f:
+        json.dump(data, f)
+    return v[0] if v and time.time() - v[1] < 120 else None
+
+
 def prepare_revise(req: dict) -> int:
     """done/<chat> 의 마지막 결과물을 work/<id> 로 복사하고 수정 요청을 붙인다."""
     import shutil
     chat = req["chat_id"]
-    src, d = os.path.join(DONE, str(chat)), os.path.join(WORK, req["id"])
+    target = req.get("target") or latest_job(chat)
+    if not target:
+        tg.send_message(chat, "고칠 결과물을 기억하고 있지 않아요. 링크나 글을 다시 보내 주세요.")
+        return 0
+    src, d = os.path.join(DONE, str(chat), "jobs", target), os.path.join(WORK, req["id"])
     try:
         shutil.copytree(src, d)
         with open(os.path.join(d, "job.json"), encoding="utf-8") as f:
@@ -183,7 +237,7 @@ def prepare_revise(req: dict) -> int:
             new_images.append(n); n += 1
         history = job.get("history", []) + ([job["revise"]] if job.get("revise") else [])
         last = job.get("title") or job.get("last_title", "")  # 지금 결과물에 쓰인 사용자 제목
-        job.update({"id": req["id"], "revise": text, "history": history, "title": title,
+        job.update({"id": req["id"], "revise": text, "history": history, "title": title, "revise_of": target,
                     "last_title": title or last, "prev_title": last if title else "",
                     "new_images": new_images})
         with open(os.path.join(d, "job.json"), "w", encoding="utf-8") as f:
@@ -222,6 +276,22 @@ def main():
             continue
         photos = pending_photos.pop(chat, []) + it["photos"]
 
+        if it["bot_forward"] is not None:  # 봇이 보낸 결과물을 다시 전달함 → "이걸 고쳐" 대상 지정
+            jid = find_target(chat, fid=it["bot_forward"])
+            if not jid:
+                tg.send_message(chat, "전달한 결과물을 기억하고 있지 않아요(오래됐거나 봇이 다시 켜졌어요). 링크를 다시 보내 주세요.")
+                continue
+            waiting = [j for j in jobs if j["chat_id"] == chat and j["kind"] == "revise" and not j.get("target")]
+            if waiting:
+                for j in waiting:
+                    j["target"] = jid
+            elif text:  # 전달하면서 덧붙인 말이 있으면 그게 수정 요청
+                jobs.append({"id": str(it["update_id"]), "chat_id": chat, "kind": "revise", "request": text,
+                             "photos": [], "target": jid})
+            else:
+                _pending_target(chat, jid)
+                tg.send_message(chat, "이 결과물을 고칠게요. 어떻게 고칠지 말해 주세요.")
+            continue
         if it["forwarded"]:  # 다른 채널·사람 글을 봇에게 전달한 경우: 글 자체가 원재료
             if len(text) < 40 and not photos:
                 tg.send_message(chat, "전달한 글이 너무 짧아요. 원문 링크를 보내 주세요.")
@@ -252,9 +322,13 @@ def main():
                 tg.send_message(chat, f"형식 확인: {ALIAS_KO[hint]}. 이제 글을 전달하거나 링크를 보내 주세요.")
             continue
         if not url and len(full) < 300:
-            if os.path.isdir(os.path.join(DONE, str(chat))):  # 방금 결과물 고치기
+            target = find_target(chat, it["reply_mid"], it["reply_file"]) or _pending_target(chat)
+            if it["reply_mid"] and not target:
+                tg.send_message(chat, "답장한 결과물을 기억하고 있지 않아요(오래됐거나 봇이 다시 켜졌어요). 링크를 다시 보내 주세요.")
+                continue
+            if target or latest_job(chat):  # 결과물 고치기 (답장·전달한 것, 없으면 가장 최근 것)
                 jobs.append({"id": str(it["update_id"]), "chat_id": chat, "kind": "revise",
-                             "request": text, "photos": photos})
+                             "request": text, "photos": photos, "target": target})
             else:
                 tg.send_message(chat, "고칠 결과물을 기억하고 있지 않아요(예전 결과물이거나 봇이 다시 켜졌어요).\n"
                                       "링크나 글을 다시 보내 주세요. 원하는 제목은 \"제목: …\" 줄로 같이 보내면 돼요.\n\n" + HELP)

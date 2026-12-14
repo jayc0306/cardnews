@@ -21,12 +21,46 @@ REEL_KEYS = {"reel_title", "reel_tag", "captions", "video_clip", "reel_hook", "t
 REEL_COVER_KEYS = {"cover_headline", "cover_frame"}
 
 
-def remember(d: str, chat) -> None:
-    dest = os.path.join(DONE, str(chat))
+KEEP = 8  # 채팅별로 기억할 최근 결과물 수
+
+
+def load_index(chat) -> dict:
+    p = os.path.join(DONE, str(chat), "index.json")
+    try:
+        with open(p, encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:
+        return {"order": [], "msg": {}, "file": {}}
+
+
+def remember(d: str, chat, job: dict) -> None:
+    """결과물을 done/<chat>/jobs/<id> 에 남기고, 보낸 메시지·파일 번호 → 결과물 id 를 기록한다.
+    수정본이면 원래 결과물을 대신한다(원래 메시지에 답장해도 최신 수정본을 고침)."""
+    root = os.path.join(DONE, str(chat))
+    if os.path.isfile(os.path.join(root, "story.json")):  # 예전 방식(한 개만 기억)으로 남은 것 정리
+        shutil.rmtree(root, ignore_errors=True)
+    jid, old = job["id"], job.get("revise_of")
+    dest = os.path.join(root, "jobs", jid)
     shutil.rmtree(dest, ignore_errors=True)
-    os.makedirs(DONE, exist_ok=True)
     shutil.copytree(d, dest, ignore=shutil.ignore_patterns("story_prev.json", "candidates", "candidates.json",
                                                             "picks.json", "web_images.json"))
+    idx = load_index(chat)
+    if old and old != jid:
+        shutil.rmtree(os.path.join(root, "jobs", old), ignore_errors=True)
+        for k in ("msg", "file"):
+            idx[k] = {m: (jid if v == old else v) for m, v in idx[k].items()}
+    idx["order"] = [x for x in idx["order"] if x not in (jid, old)] + [jid]
+    for s in tg.SENT:
+        idx["msg"][str(s["message_id"])] = jid
+        if s.get("file_unique_id"):
+            idx["file"][s["file_unique_id"]] = jid
+    while len(idx["order"]) > KEEP:
+        gone = idx["order"].pop(0)
+        shutil.rmtree(os.path.join(root, "jobs", gone), ignore_errors=True)
+        for k in ("msg", "file"):
+            idx[k] = {m: v for m, v in idx[k].items() if v != gone}
+    with open(os.path.join(root, "index.json"), "w", encoding="utf-8") as f:
+        json.dump(idx, f)
 REQUIRED = {"cover_headline", "slides", "caption", "hashtags"}
 
 
@@ -137,6 +171,7 @@ def main():
         with open(job_path, encoding="utf-8") as f:
             job = json.load(f)
         chat = job["chat_id"]
+        tg.SENT.clear()
         try:
             sp = os.path.join(d, "story.json")
             if not os.path.isfile(sp):
@@ -183,7 +218,7 @@ def main():
                 print(f"바뀐 항목: {sorted(changed)}")
                 if not (send_cards or send_reel or send_rcover or send_caption):
                     tg.send_message(chat, "바꿀 부분을 못 찾았어요. 어디를 어떻게 바꿀지 조금 더 구체적으로 말해 주세요.")
-                    remember(d, chat)
+                    remember(d, chat, job)
                     continue
 
             if send_cards or send_reel or send_rcover:
@@ -194,7 +229,7 @@ def main():
                     tg.send_document(chat, r["reel"], caption="릴스" if job["style"] == "video" else "릴스 (음악은 인스타 업로드 때 추가)")
                 if (send_rcover or send_reel) and r.get("reel_cover"):
                     tg.send_document(chat, r["reel_cover"], caption="릴스 커버 (업로드 때 '커버 편집 → 카메라 롤에서 추가')")
-            remember(d, chat)
+            remember(d, chat, job)
             if not send_caption:
                 tg.send_message(chat, "수정본이에요. 더 고칠 게 있으면 그냥 말로 보내 주세요.")
                 continue
@@ -209,7 +244,9 @@ def main():
             caption += "\n\n" + " ".join(tags[:5])
             tg.send_message(chat, caption)
             if not job.get("revise"):
-                tg.send_message(chat, "고칠 게 있으면 링크 없이 말로 보내 주세요. (예: 제목 바꿔줘 / 자막 더 짧게 / 영상 30초부터)")
+                tg.send_message(chat, "고칠 게 있으면 이 결과물에 답장으로 말해 주세요. (예: 제목 바꿔줘 / 자막 더 짧게)\n"
+                                      "답장 없이 보내면 가장 최근 결과물을 고쳐요.")
+            remember(d, chat, job)
         except Exception as e:
             traceback.print_exc()
             try:

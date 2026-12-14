@@ -48,10 +48,21 @@ def ack(last_update_id: int):
     get_updates(offset=last_update_id + 1)
 
 
+SENT: list[dict] = []  # 보낸 메시지 기록(어떤 결과물에 대한 답장·전달인지 알아내는 데 씀)
+
+
+def _log(res):
+    for m in res if isinstance(res, list) else [res]:
+        if isinstance(m, dict) and m.get("message_id"):
+            doc = m.get("document") or m.get("video") or {}
+            SENT.append({"message_id": m["message_id"], "file_unique_id": doc.get("file_unique_id", "")})
+    return res
+
+
 def send_message(chat_id: int, text: str):
     for i in range(0, max(1, len(text)), 4000):
-        _call("sendMessage", data={"chat_id": chat_id, "text": text[i:i + 4000],
-                                   "disable_web_page_preview": "true"})
+        _log(_call("sendMessage", data={"chat_id": chat_id, "text": text[i:i + 4000],
+                                        "disable_web_page_preview": "true"}))
 
 
 def download_file(file_id: str, dest: str):
@@ -83,7 +94,7 @@ def send_documents(chat_id: int, paths: list[str]):
             files[key] = (os.path.basename(p), open(p, "rb"))
             media.append({"type": "document", "media": f"attach://{key}"})
         try:
-            _call("sendMediaGroup", timeout=300, data={"chat_id": chat_id, "media": json.dumps(media)}, files=files)
+            _log(_call("sendMediaGroup", timeout=300, data={"chat_id": chat_id, "media": json.dumps(media)}, files=files))
         finally:
             for _, fh in files.values():
                 fh.close()
@@ -91,5 +102,5 @@ def send_documents(chat_id: int, paths: list[str]):
 
 def send_document(chat_id: int, path: str, caption: str = ""):
     with open(path, "rb") as fh:
-        _call("sendDocument", timeout=300, data={"chat_id": chat_id, "caption": caption},
-              files={"document": (os.path.basename(path), fh)})
+        return _log(_call("sendDocument", timeout=300, data={"chat_id": chat_id, "caption": caption},
+                          files={"document": (os.path.basename(path), fh)}))
