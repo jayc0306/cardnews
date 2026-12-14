@@ -72,6 +72,29 @@ def merge_linked_article(art: dict, urls: list[str]) -> dict:
 X_RE = re.compile(r"^https?://(?:www\.|mobile\.)?(?:x|twitter|fxtwitter|vxtwitter|fixupx)\.com/([A-Za-z0-9_]+)/status/(\d+)")
 
 
+def _fx_tweet(user: str, sid: str, get_json) -> dict:
+    """fxtwitter: 직접 → 경로 바꿔서 → 리더 서비스(r.jina.ai, 다른 IP) 경유 순으로 시도."""
+    import json
+    import time
+    last = None
+    for u in (f"https://api.fxtwitter.com/{user}/status/{sid}", f"https://api.fxtwitter.com/status/{sid}"):
+        try:
+            return get_json(u).json()["tweet"]
+        except Exception as e:
+            last = e
+            time.sleep(2)
+    for _ in range(2):
+        try:
+            r = requests.get(f"https://r.jina.ai/https://api.fxtwitter.com/status/{sid}",
+                             headers={**UA, "X-Return-Format": "text"}, timeout=60)
+            r.raise_for_status()
+            return json.loads(r.text[r.text.find("{"):r.text.rfind("}") + 1])["tweet"]
+        except Exception as e:
+            last = e
+            time.sleep(3)
+    raise last
+
+
 def fetch_x(url: str, max_images: int = 8) -> dict:
     """X(트위터) 글 → 본문 + 사진 + 영상 주소. 공개 미러 API(fxtwitter, 실패 시 vxtwitter) 사용."""
     user, sid = X_RE.match(url).groups()
@@ -90,8 +113,7 @@ def fetch_x(url: str, max_images: int = 8) -> dict:
                 time.sleep(3)
 
     try:
-        r = get_json(f"https://api.fxtwitter.com/{user}/status/{sid}")
-        t = r.json()["tweet"]
+        t = _fx_tweet(user, sid, get_json)
         text, author = t.get("text", ""), (t.get("author") or {}).get("name") or user
         for m in (t.get("media") or {}).get("all", []):
             if m.get("type") in ("video", "gif"):
