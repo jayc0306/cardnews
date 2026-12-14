@@ -14,6 +14,18 @@ from cardnews import pipeline  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WORK = os.path.join(ROOT, "work")
+DONE = os.path.join(ROOT, "done")  # 채팅별 마지막 결과물(텔레그램으로 이어서 고치기용)
+CARD_KEYS = {"cover_headline", "cover_kicker", "cover_image_index", "cover_frame", "slides", "video_clip"}
+REEL_KEYS = {"reel_title", "reel_tag", "captions", "video_clip", "reel_hook", "thumb_title"}
+REEL_COVER_KEYS = {"cover_headline", "cover_frame"}
+
+
+def remember(d: str, chat) -> None:
+    dest = os.path.join(DONE, str(chat))
+    shutil.rmtree(dest, ignore_errors=True)
+    os.makedirs(DONE, exist_ok=True)
+    shutil.copytree(d, dest, ignore=shutil.ignore_patterns("story_prev.json", "candidates", "candidates.json",
+                                                            "picks.json", "web_images.json"))
 REQUIRED = {"cover_headline", "slides", "caption", "hashtags"}
 
 
@@ -72,7 +84,7 @@ def _split(title: str, n: int) -> list[str]:
     return lines + [cur]
 
 
-def apply_title(story: dict, title: str) -> None:
+def apply_title(story: dict, title: str, old: str = "") -> None:
     """사용자가 준 제목을 그대로 쓰도록 강제한다(원고가 바꿔 썼으면 덮어씀)."""
     if not title:
         return
@@ -85,7 +97,11 @@ def apply_title(story: dict, title: str) -> None:
             story[k] = "\n".join(ls)
     cap = story.get("caption", "").strip()
     if cap and _norm(cap.splitlines()[0]) != _norm(title):
-        story["caption"] = f"{title}\n\n{cap}"
+        first, _, rest = cap.partition("\n")
+        if old and _norm(first) == _norm(old):  # 예전 제목 줄은 새 제목으로 교체
+            story["caption"] = f"{title}\n{rest}"
+        else:
+            story["caption"] = f"{title}\n\n{cap}"
 
 
 def main():
@@ -113,7 +129,8 @@ def main():
                 s.setdefault("stat", {}); s.setdefault("image_index", -1)
                 for k in ("fact", "body", "punch"):
                     s.setdefault(k, "")
-            apply_title(story, job.get("title", ""))
+            apply_title(story, job.get("title", ""), job.get("prev_title", ""))
+            credits = []
             try:
                 credits = apply_picks(d, story)
             except Exception:
@@ -122,18 +139,45 @@ def main():
             with open(sp, "w", encoding="utf-8") as f:
                 json.dump(story, f, ensure_ascii=False, indent=2)
 
-            r = pipeline.rerender(d, style=job["style"], make_video=True)
-            tg.send_documents(chat, r["cards"])
-            if r["reel"]:
-                tg.send_document(chat, r["reel"], caption="릴스" if job["style"] == "video" else "릴스 (음악은 인스타 업로드 때 추가)")
-            if r.get("reel_cover"):
-                tg.send_document(chat, r["reel_cover"], caption="릴스 커버 (업로드 때 '커버 편집 → 카메라 롤에서 추가')")
+            # 수정 요청이면 바뀐 부분만 다시 보낸다
+            send_cards = send_reel = send_rcover = send_caption = True
+            pp = os.path.join(d, "story_prev.json")
+            if job.get("revise") and os.path.isfile(pp):
+                with open(pp, encoding="utf-8") as f:
+                    prev = json.load(f)
+                changed = {k for k in set(prev) | set(story) if prev.get(k) != story.get(k)}
+                if os.path.isfile(os.path.join(d, "picks.json")):
+                    changed.add("cover_image_index")
+                reel_keys = REEL_KEYS if job["style"] == "video" else REEL_KEYS | {"cover_headline", "cover_image_index", "slides"}
+                send_cards, send_reel = bool(changed & CARD_KEYS), bool(changed & reel_keys)
+                send_rcover = bool(changed & REEL_COVER_KEYS)
+                send_caption = bool(changed & {"caption", "hashtags"}) or bool(credits)
+                print(f"바뀐 항목: {sorted(changed)}")
+                if not (send_cards or send_reel or send_rcover or send_caption):
+                    tg.send_message(chat, "바꿀 부분을 못 찾았어요. 어디를 어떻게 바꿀지 조금 더 구체적으로 말해 주세요.")
+                    remember(d, chat)
+                    continue
+
+            if send_cards or send_reel or send_rcover:
+                r = pipeline.rerender(d, style=job["style"], make_video=send_reel or send_rcover or job["style"] != "video")
+                if send_cards:
+                    tg.send_documents(chat, r["cards"])
+                if send_reel and r.get("reel"):
+                    tg.send_document(chat, r["reel"], caption="릴스" if job["style"] == "video" else "릴스 (음악은 인스타 업로드 때 추가)")
+                if (send_rcover or send_reel) and r.get("reel_cover"):
+                    tg.send_document(chat, r["reel_cover"], caption="릴스 커버 (업로드 때 '커버 편집 → 카메라 롤에서 추가')")
+            remember(d, chat)
+            if not send_caption:
+                tg.send_message(chat, "수정본이에요. 더 고칠 게 있으면 그냥 말로 보내 주세요.")
+                continue
             caption = story["caption"].strip()
             if credits:
                 caption += "\n\n사진: " + ", ".join(credits)
             caption += "\n\n" + " ".join(
                 "#" + h.lstrip("#").replace(" ", "") for h in story["hashtags"])
             tg.send_message(chat, caption)
+            if not job.get("revise"):
+                tg.send_message(chat, "고칠 게 있으면 링크 없이 말로 보내 주세요. (예: 제목 바꿔줘 / 자막 더 짧게 / 영상 30초부터)")
         except Exception as e:
             traceback.print_exc()
             try:

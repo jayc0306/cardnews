@@ -5,6 +5,7 @@
   /story 링크, /photo 링크    → 스타일 지정
   링크 뒤 텍스트              → 이 글의 방향(내가 원하는 내용·관점). 원고가 반드시 이걸 따른다
   "제목: …" 줄                → 표지·릴스 제목을 이 문구 그대로
+  결과물 받은 뒤 링크 없는 말   → 방금 결과물 수정 요청 (예: "제목 바꿔줘", "자막 더 짧게")
   사진(+캡션에 링크)          → 보낸 사진을 우선 사용. 사진 여러 장 보낸 뒤 링크를 보내도 됨(같은 실행 안에서)
   링크 없이 300자 이상 본문    → 본문으로 제작
 """
@@ -21,6 +22,7 @@ from cardnews.scrape import download_video, fetch_any, merge_linked_article  # n
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WORK = os.path.join(ROOT, "work")
+DONE = os.path.join(ROOT, "done")  # finish.py 가 채팅별 마지막 결과물을 남겨 둠
 URL_RE = re.compile(r"https?://\S+")
 ALLOWED = {int(x) for x in re.findall(r"-?\d{5,}", os.environ.get("ALLOWED_CHAT_IDS", ""))}
 # 앞에 붙이는 말 → 형식.  카드뉴스(여러 장) / 표지(한 장+게시글) / 릴스(영상) / photo(숨김: 풀사진 브리핑)
@@ -36,7 +38,8 @@ HELP = ("링크(기사·X·텔레그램)나 본문을 보내 주세요. 앞에 �
         "표지 링크 → 표지 한 장 + 게시글\n"
         "릴스 링크 → 표지 + 영상 카드 + 릴스 + 릴스 커버 (영상 있는 링크)\n\n"
         "링크 아래에 원하는 내용을 쓰면 그 방향대로 만들어요.\n"
-        "\"제목: …\" 줄을 넣으면 표지·릴스 제목을 그 문구 그대로 써요.")
+        "\"제목: …\" 줄을 넣으면 표지·릴스 제목을 그 문구 그대로 써요.\n\n"
+        "결과물을 받은 뒤 링크 없이 말로 보내면 그걸 고쳐서 다시 보내요. (예: 제목 바꿔줘 / 자막 더 짧게 / 영상 30초부터)")
 
 
 def set_output(key, value):
@@ -120,6 +123,45 @@ def collect_items(updates: list[dict]) -> list[dict]:
     return items
 
 
+def prepare_revise(req: dict) -> int:
+    """done/<chat> 의 마지막 결과물을 work/<id> 로 복사하고 수정 요청을 붙인다."""
+    import shutil
+    chat = req["chat_id"]
+    src, d = os.path.join(DONE, str(chat)), os.path.join(WORK, req["id"])
+    try:
+        shutil.copytree(src, d)
+        with open(os.path.join(d, "job.json"), encoding="utf-8") as f:
+            job = json.load(f)
+        os.replace(os.path.join(d, "story.json"), os.path.join(d, "story_prev.json"))
+        text = req["request"]
+        title = ""
+        tm = TITLE_RE.search(text)
+        if tm:
+            title = tm.group(1).strip()
+        img_dir = os.path.join(d, "source_images")
+        os.makedirs(img_dir, exist_ok=True)
+        n = len(os.listdir(img_dir))
+        new_images = []
+        for fid in req["photos"]:  # 수정하면서 새로 보낸 사진
+            tg.download_file(fid, os.path.join(img_dir, f"{n:02d}.jpg"))
+            new_images.append(n); n += 1
+        history = job.get("history", []) + ([job["revise"]] if job.get("revise") else [])
+        last = job.get("title") or job.get("last_title", "")  # 지금 결과물에 쓰인 사용자 제목
+        job.update({"id": req["id"], "revise": text, "history": history, "title": title,
+                    "last_title": title or last, "prev_title": last if title else "",
+                    "new_images": new_images})
+        with open(os.path.join(d, "job.json"), "w", encoding="utf-8") as f:
+            json.dump(job, f, ensure_ascii=False, indent=2)
+        tg.send_message(chat, "수정 요청 받았어요. 고치는 중… (2~4분)")
+        return 1
+    except Exception as e:
+        import traceback
+        traceback.print_exc()
+        shutil.rmtree(d, ignore_errors=True)
+        tg.send_message(chat, f"수정 준비 실패: {e}")
+        return 0
+
+
 def main():
     me = tg._call("getMe")
     print(f"봇: @{me.get('username')}")
@@ -163,7 +205,11 @@ def main():
                 last["style"] = style
             continue
         if not url and len(full) < 300:
-            tg.send_message(chat, HELP)
+            if os.path.isdir(os.path.join(DONE, str(chat))):  # 방금 결과물 고치기
+                jobs.append({"id": str(it["update_id"]), "chat_id": chat, "kind": "revise",
+                             "request": text, "photos": photos})
+            else:
+                tg.send_message(chat, HELP)
             continue
         title = ""
         tm = TITLE_RE.search(note) if url else None
@@ -181,6 +227,9 @@ def main():
 
     ready = 0
     for job in jobs:
+        if job["kind"] == "revise":
+            ready += prepare_revise(job)
+            continue
         d = os.path.join(WORK, job["id"])
         img_dir = os.path.join(d, "source_images")
         os.makedirs(img_dir, exist_ok=True)

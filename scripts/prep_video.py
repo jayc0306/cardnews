@@ -48,8 +48,8 @@ def main():
         return
     for name in sorted(os.listdir(WORK)):
         v = os.path.join(WORK, name, "source.mp4")
-        if not os.path.isfile(v):
-            continue
+        if not os.path.isfile(v) or os.path.isfile(os.path.join(WORK, name, "video_frames", "info.json")):
+            continue  # 수정 요청이면 이미 만들어 둔 장면 목록·받아쓰기를 그대로 씀
         try:
             out = os.path.join(WORK, name, "video_frames")
             os.makedirs(out, exist_ok=True)
