@@ -59,7 +59,11 @@ def main():
                 json.dump({"duration": info["dur"], "width": info["w"], "height": info["h"],
                            "sheets": [os.path.basename(s) for s in sheets]}, f, indent=2)
             print(f"{name}: {info['dur']:.1f}초, 장면 목록 {len(sheets)}장")
-            transcribe(v, os.path.join(out, "transcript.txt"))
+            tp = os.path.join(out, "transcript.txt")
+            if os.path.isfile(tp) and os.path.getsize(tp) > 0:
+                print("유튜브 자막을 받아쓰기로 사용")
+            else:
+                transcribe(v, tp)
         except Exception as e:
             print(f"{name}: 장면 목록 실패: {e}")
 

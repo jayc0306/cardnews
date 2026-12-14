@@ -18,7 +18,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import tg  # noqa: E402
-from cardnews.scrape import download_video, fetch_any, merge_linked_article  # noqa: E402
+from cardnews.scrape import download_video, download_youtube, fetch_any, merge_linked_article  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WORK = os.path.join(ROOT, "work")
@@ -32,9 +32,9 @@ ALIAS = {"card": "story", "story": "story", "카드": "story", "카드뉴스": "
 TITLE_RE = re.compile(r"^\s*(?:제목|타이틀|title)\s*[:：]\s*(.+?)\s*$", re.I | re.M)
 CMD_RE = re.compile(r"^/?(카드뉴스|카드|표지|릴스|card|story|cover|one|reel|photo)(?=\s|$)\s*", re.I)
 DEFAULT_STYLE = os.environ.get("DEFAULT_STYLE") or "story"
-HELP = ("링크(기사·X·텔레그램)나 본문을 보내 주세요. 앞에 한 단어를 붙이면 형식이 바뀌어요.\n\n"
+HELP = ("링크(기사·X·유튜브·텔레그램)나 본문을 보내 주세요. 앞에 한 단어를 붙이면 형식이 바뀌어요.\n\n"
         "링크만 → 자동 (영상 있으면 릴스 세트, 없으면 카드뉴스)\n"
-        "카드 링크 → 카드뉴스 여러 장\n"
+        "카드 링크 → 카드뉴스 여러 장 (영상 링크면 장면 캡처 + 자막 카드)\n"
         "표지 링크 → 표지 한 장 + 게시글\n"
         "릴스 링크 → 표지 + 영상 카드 + 릴스 + 릴스 커버 (영상 있는 링크)\n\n"
         "링크 아래에 원하는 내용을 쓰면 그 방향대로 만들어요.\n"
@@ -241,7 +241,7 @@ def main():
             stage = "링크 읽기"
             if job["kind"] == "url":
                 art = fetch_any(job["url"])
-                min_len = 40 if ("t.me/" in job["url"] or "/status/" in job["url"]) else 150
+                min_len = 40 if ("t.me/" in job["url"] or "/status/" in job["url"] or art.get("videos")) else 150
             else:
                 body = job["text"]
                 if job["kind"] == "forward":
@@ -255,7 +255,12 @@ def main():
             vids = art.get("videos") or []
             stage = "영상 내려받기"
             if vids:  # 영상이 있으면 내려받고, 스타일을 따로 안 정했으면 "표지 + 영상" 형식
-                for i, vu in enumerate(vids[0].get("urls") or [vids[0]["url"]]):
+                if vids[0].get("youtube"):
+                    tg.send_message(job["chat_id"], "유튜브 영상 받는 중… (긴 영상은 몇 분 걸려요)")
+                    download_youtube(vids[0]["url"], os.path.join(d, "source.mp4"),
+                                     transcript=os.path.join(d, "video_frames", "transcript.txt"),
+                                     duration=vids[0].get("duration") or 0)
+                for i, vu in enumerate([] if vids[0].get("youtube") else (vids[0].get("urls") or [vids[0]["url"]])):
                     try:
                         download_video(vu, os.path.join(d, "source.mp4"))
                         break
@@ -264,6 +269,8 @@ def main():
                             raise
                 if not job.get("explicit_style") or job["style"] == "reel":
                     job["style"] = "video"  # 표지 + 영상 카드 + 릴스
+                elif job["style"] == "story":
+                    job["style"] = "vcards"  # 영상 캡처 카드뉴스 (장면 + 그때 한 말 자막)
                 elif n == 0:  # 카드뉴스·표지로 달라고 했는데 사진이 없으면 영상에서 장면을 뽑아 씀
                     from cardnews.video import frame_at, probe
                     dur = probe(os.path.join(d, "source.mp4"))["dur"] or 10

@@ -1,7 +1,7 @@
 # 카드뉴스 사진 웹 검색
 
 `work/` 아래 각 폴더(`work/<id>/`) 중 `story.json` 이 있고 `web_images.json` 이 없는 폴더마다
-(`job.json` 의 style 이 "video" 인 폴더는 건너뛴다.
+(`job.json` 의 style 이 "video" 또는 "vcards" 인 폴더는 건너뛴다.
  `job.json` 에 `revise` 가 있으면 수정 작업이다: `cover_image_query`·`image_query` 가 비어 있지 않은 자리만 찾고,
  그런 자리가 하나도 없으면 `{}` 만 `web_images.json` 으로 저장하고 넘어간다):
 1. `story.json` 을 읽는다. 자리: 표지 = "cover", slides[0] = "s01", slides[1] = "s02" …

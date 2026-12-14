@@ -125,6 +125,74 @@ def fetch_x(url: str, max_images: int = 8) -> dict:
     return merge_linked_article(art, [u for u in URL_IN_TEXT.findall(text) if "t.co/" not in u])
 
 
+YT_RE = re.compile(r"^https?://(?:www\.|m\.)?(?:youtube\.com/(?:watch\?|shorts/|live/)|youtu\.be/)")
+YT_MAX_SEC = 1800  # 30분 넘는 영상은 앞 30분만 받는다
+
+
+def fetch_youtube(url: str) -> dict:
+    """유튜브: 제목·설명·채널을 글로, 영상은 나중에 download_youtube 로 받는다."""
+    import yt_dlp
+    with yt_dlp.YoutubeDL({"quiet": True, "no_warnings": True, "noplaylist": True}) as y:
+        d = y.extract_info(url, download=False)
+    date = d.get("upload_date") or ""
+    date = f"{date[:4]}.{date[4:6]}.{date[6:]}" if len(date) == 8 else ""
+    body = (f"[유튜브 영상] 채널: {d.get('channel') or d.get('uploader') or ''}  올린 날: {date}  "
+            f"길이: {int(d.get('duration') or 0)}초  조회수: {d.get('view_count') or ''}\n\n"
+            f"{d.get('title') or ''}\n\n{(d.get('description') or '')[:3000]}")
+    return {"url": url, "title": d.get("title") or "", "body": body, "images": [],
+            "videos": [{"url": url, "urls": [url], "youtube": True, "duration": d.get("duration") or 0,
+                        "width": d.get("width"), "height": d.get("height")}]}
+
+
+def _json3_lines(path: str) -> list[str]:
+    import json
+    with open(path, encoding="utf-8") as f:
+        ev = json.load(f).get("events") or []
+    out = []
+    for e in ev:
+        t = "".join(s.get("utf8", "") for s in e.get("segs") or []).replace("\n", " ").strip()
+        if not t:
+            continue
+        a = e.get("tStartMs", 0) / 1000
+        out.append(f"[{a:.1f}-{a + e.get('dDurationMs', 0) / 1000:.1f}] {t}")
+    return out
+
+
+def download_youtube(url: str, dest: str, transcript: str | None = None, duration: float = 0) -> str:
+    """720p 이하 mp4 로 받는다(30분 초과면 앞 30분). 한국어 자막이 있으면 받아쓰기 파일로 저장."""
+    import glob
+    import os
+    import yt_dlp
+    from yt_dlp.utils import download_range_func
+    base = dest[:-4]
+    opts = {"quiet": True, "no_warnings": True, "noplaylist": True, "outtmpl": base + ".%(ext)s",
+            "format": "bv*[height<=720][ext=mp4]+ba[ext=m4a]/b[height<=720][ext=mp4]/bv*[height<=720]+ba/b",
+            "merge_output_format": "mp4", "retries": 5, "fragment_retries": 5, "concurrent_fragment_downloads": 4,
+            "noprogress": True}
+    if duration > YT_MAX_SEC:  # 긴 영상만 앞부분만 받기(이 방식은 느림)
+        opts["download_ranges"] = download_range_func(None, [(0, YT_MAX_SEC)])
+    if transcript:
+        opts.update({"writesubtitles": True, "writeautomaticsub": True, "subtitleslangs": ["ko", "ko-orig"],
+                     "subtitlesformat": "json3"})
+    with yt_dlp.YoutubeDL(opts) as y:
+        y.download([url])
+    if not os.path.isfile(dest):
+        raise RuntimeError("유튜브 영상을 받지 못했어요.")
+    subs = sorted(glob.glob(base + ".*.json3"))
+    if transcript and subs:
+        try:
+            lines = _json3_lines(subs[0])
+            if lines:
+                os.makedirs(os.path.dirname(transcript), exist_ok=True)
+                with open(transcript, "w", encoding="utf-8") as f:
+                    f.write("\n".join(lines) + "\n")
+        except Exception as e:
+            print(f"자막 변환 실패: {e}")
+    for s in subs:
+        os.remove(s)
+    return dest
+
+
 def download_video(u: str, dest: str, max_mb: int = 400, tries: int = 6) -> str:
     """연결이 끊겨도 받은 데까지 이어받기(Range)로 다시 시도한다."""
     import time
@@ -158,6 +226,8 @@ def fetch_any(url: str) -> dict:
         return fetch_telegram_post(url)
     if X_RE.match(url):
         return fetch_x(url)
+    if YT_RE.match(url):
+        return fetch_youtube(url)
     return fetch_article(url)
 
 

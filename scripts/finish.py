@@ -15,7 +15,8 @@ from cardnews import pipeline  # noqa: E402
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WORK = os.path.join(ROOT, "work")
 DONE = os.path.join(ROOT, "done")  # 채팅별 마지막 결과물(텔레그램으로 이어서 고치기용)
-CARD_KEYS = {"cover_headline", "cover_kicker", "cover_image_index", "cover_frame", "slides", "video_clip"}
+CARD_KEYS = {"cover_headline", "cover_kicker", "cover_image_index", "cover_frame", "slides", "video_clip",
+             "panels", "source_label"}
 REEL_KEYS = {"reel_title", "reel_tag", "captions", "video_clip", "reel_hook", "thumb_title"}
 REEL_COVER_KEYS = {"cover_headline", "cover_frame"}
 
@@ -122,7 +123,7 @@ def main():
             with open(sp, encoding="utf-8") as f:
                 story = json.load(f)
             missing = REQUIRED - story.keys()
-            if missing or (not story["slides"] and job["style"] not in ("one", "video")):
+            if missing or (not story["slides"] and job["style"] not in ("one", "video", "vcards")):
                 raise RuntimeError(f"원고 형식 오류: {missing or 'slides 비어 있음'}")
             for s in story["slides"]:  # 빠진 키 기본값
                 s.setdefault("kicker", ""); s.setdefault("labels", []); s.setdefault("bg", "white")

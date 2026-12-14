@@ -73,7 +73,10 @@ def rerender(out_dir: str, style: str | None = None, make_video: bool = True) ->
     if style == "video" and os.path.isfile(video):
         from .video import render_video_post
         return {"dir": out_dir, **render_video_post(story, video, out_dir, brand)}
-    if style == "video":
+    if style == "vcards" and os.path.isfile(video):
+        from .vcards import render_vcards
+        return {"dir": out_dir, "cards": render_vcards(story, video, out_dir, brand), "reel": None}
+    if style in ("video", "vcards"):
         style = "one"
     img_dir = os.path.join(out_dir, "source_images")
     images = [Image.open(os.path.join(img_dir, n)).convert("RGB") for n in sorted(os.listdir(img_dir))] if os.path.isdir(img_dir) else []
