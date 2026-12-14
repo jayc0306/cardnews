@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 
 import requests
 
@@ -81,7 +82,29 @@ def download_file(file_id: str, dest: str):
         f.write(r.content)
 
 
+def send_video(chat_id: int, path: str, caption: str = ""):
+    """영상은 "동영상"으로 보내야 폰에서 바로 갤러리(사진 앱)에 저장된다. 재압축 없이 원본 그대로 올라감."""
+    data = {"chat_id": chat_id, "caption": caption, "supports_streaming": "true"}
+    try:
+        sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        from cardnews.video import probe
+        info = probe(path)
+        data.update({"width": info["w"], "height": info["h"], "duration": int(round(info["dur"]))})
+    except Exception:
+        pass
+    with open(path, "rb") as fh:
+        return _log(_call("sendVideo", timeout=300, data=data, files={"video": (os.path.basename(path), fh)}))
+
+
 def send_documents(chat_id: int, paths: list[str]):
+    vids = [p for p in paths if p.lower().endswith(".mp4") and os.path.getsize(p) < 49 * 1024 * 1024]
+    paths = [p for p in paths if p not in vids]
+    _send_docs(chat_id, paths)
+    for v in vids:
+        send_video(chat_id, v)
+
+
+def _send_docs(chat_id: int, paths: list[str]):
     """원본 화질 유지를 위해 '파일'로 보낸다. 10개씩 앨범."""
     for i in range(0, len(paths), 10):
         chunk = paths[i:i + 10]
@@ -101,6 +124,8 @@ def send_documents(chat_id: int, paths: list[str]):
 
 
 def send_document(chat_id: int, path: str, caption: str = ""):
+    if path.lower().endswith(".mp4") and os.path.getsize(path) < 49 * 1024 * 1024:  # 봇 동영상 한도 50MB
+        return send_video(chat_id, path, caption)
     with open(path, "rb") as fh:
         return _log(_call("sendDocument", timeout=300, data={"chat_id": chat_id, "caption": caption},
                           files={"document": (os.path.basename(path), fh)}))
