@@ -222,7 +222,7 @@ def main():
                     continue
 
             if send_cards or send_reel or send_rcover:
-                r = pipeline.rerender(d, style=job["style"], make_video=send_reel or send_rcover or job["style"] != "video")
+                r = pipeline.rerender(d, style=job["style"], make_video=False)  # 카드뉴스·표지는 릴스 안 만듦 (영상 릴스는 video 스타일에서만)
                 if send_cards:
                     tg.send_documents(chat, r["cards"])
                 if send_reel and r.get("reel"):
