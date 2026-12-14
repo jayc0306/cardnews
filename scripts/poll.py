@@ -34,10 +34,11 @@ ALIAS_KO = {"one": "표지 한 장", "reel": "릴스", "story": "카드뉴스", 
 CMD_RE = re.compile(r"^/?(카드뉴스|카드|표지|릴스|card|story|cover|one|reel|photo)(?=\s|$)\s*", re.I)
 DEFAULT_STYLE = os.environ.get("DEFAULT_STYLE") or "story"
 # 짧은 말 속 형식 지시 ("한장짜리로 ㄱㄱ", "릴스로", "카드뉴스로 해줘")
+_HEAD = r"(?:이거|이걸|이건|요거|그냥|이것도|얘)?\s*"
 _TAIL = r"\s*(?:으로|로)?\s*(?:만|만들어\s*줘|만들어|해\s*줘|해|가자|ㄱ+|ㅇㅇ|부탁(?:해)?|요|줘|주세요|ㄱㄱ)*\s*[.!~ㅋ]*\s*"
-HINTS = [("one", re.compile(r"(?:한\s*장(?:\s*짜리)?|표지(?:\s*한\s*장)?(?:\s*만)?|one|cover)" + _TAIL, re.I)),
-         ("reel", re.compile(r"(?:릴스|reel)" + _TAIL, re.I)),
-         ("story", re.compile(r"(?:카드\s*뉴스|카드|card|story)" + _TAIL, re.I))]
+HINTS = [("one", re.compile(_HEAD + r"(?:한\s*장(?:\s*짜리)?|표지(?:\s*한\s*장)?(?:\s*만)?|one|cover)" + _TAIL, re.I)),
+         ("reel", re.compile(_HEAD + r"(?:릴스|reel)" + _TAIL, re.I)),
+         ("story", re.compile(_HEAD + r"(?:카드\s*뉴스|카드|card|story)" + _TAIL, re.I))]
 PENDING = os.path.join(ROOT, "pending_style.json")  # 전달 글보다 먼저 온 형식 지시(2분 유효)
 
 
@@ -355,6 +356,15 @@ def main():
             if last:  # 전달 직후 "/photo" 만 보내면 직전 전달 글의 스타일 변경
                 last["style"] = style
             continue
+        revise_words = re.search(r"바꿔|바꾸|교체|수정|고쳐", full)
+        if not url and photos and not it["reply_mid"] and not (revise_words and latest_job(chat)):
+            # 사진 + 짧은 글(링크 없음) → 새 작업. 사진이 재료, 글은 제목·내용 메모
+            t2, rest, st = parse_note(full)
+            jobs.append({"id": str(it["update_id"]), "chat_id": chat, "style": st or style, "kind": "text",
+                         "url": None, "note": "", "title": t2, "text": rest or full or t2, "source": "",
+                         "links": it["links"], "photos": photos,
+                         "explicit_style": bool(st) or bool(CMD_RE.match(text.strip()))})
+            continue
         hint = style_hint(text) if not url else None
         if hint:  # 형식 지시만 온 경우: 같은 배치의 직전 글에 적용, 없으면 다음에 올 글에 적용
             last = next((j for j in reversed(jobs) if j["chat_id"] == chat and j["kind"] in ("forward", "url", "text")), None)
@@ -455,7 +465,7 @@ def main():
                         fr.save(os.path.join(img_dir, f"{n:02d}.jpg"), quality=90); n += 1
             if job["style"] == "reel":  # 영상 없는 릴스 요청 → 표지 한 장 + 7초 릴스
                 job["style"] = "one"
-            if vids or job.get("note") or job.get("title"):
+            if vids or job.get("note") or job.get("title") or n > 0:
                 min_len = 1  # 영상이 있거나 내가 방향을 써 줬으면 글이 짧아도 충분
             if len(art["body"]) < min_len:
                 raise ValueError("본문을 가져오지 못했어요. 글을 봇에게 전달하거나 본문을 붙여 보내 주세요.")

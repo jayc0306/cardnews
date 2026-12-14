@@ -7,9 +7,9 @@ python scripts/prep_video.py || true
 
 claude -p "$(cat prompts/write_story.md)" \
   --permission-mode acceptEdits \
-  --allowedTools "Read,Glob,Write,Edit" \
-  --disallowedTools "Bash,WebFetch,WebSearch" \
-  --max-turns 80 || echo "원고 작성 단계 오류"
+  --allowedTools "Read,Glob,Write,Edit,WebSearch,WebFetch" \
+  --disallowedTools "Bash" \
+  --max-turns 100 || echo "원고 작성 단계 오류"
 
 timeout 720 claude -p "$(cat prompts/search_images.md)" \
   --permission-mode acceptEdits \
