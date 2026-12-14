@@ -294,6 +294,31 @@ def prepare_revise(req: dict) -> int:
         return 0
 
 
+def merge_forwards(jobs):
+    """같이 전달한 글 여러 개(같은 채팅, 한 번에 도착)는 게시물 하나로 합친다."""
+    out = []
+    for j in jobs:
+        prev = next((p for p in reversed(out) if p["chat_id"] == j["chat_id"]), None)
+        if j["kind"] == "forward" and prev and prev["kind"] == "forward":
+            if not prev.get("merged"):
+                prev["text"] = f"[글 1 · 출처: {prev['source'] or '알 수 없음'}]\n{prev['text']}"
+                prev["merged"] = 1
+            prev["merged"] += 1
+            prev["text"] += f"\n\n[글 {prev['merged']} · 출처: {j['source'] or '알 수 없음'}]\n{j['text']}"
+            prev["photos"] += j["photos"]
+            prev["links"] += j["links"]
+            if j["source"] and j["source"] not in prev["source"]:
+                prev["source"] = ", ".join(x for x in (prev["source"], j["source"]) if x)
+            if j.get("explicit_style") and not prev.get("explicit_style"):
+                prev["style"], prev["explicit_style"] = j["style"], True
+            continue
+        out.append(j)
+    for j in out:
+        if j.get("merged"):
+            j["text"] = (f"(사용자가 글 {j['merged']}개를 한꺼번에 전달함 → 모두 합쳐 게시물 하나로 만들 것)\n\n" + j["text"])
+    return out
+
+
 def main():
     me = tg._call("getMe")
     print(f"봇: @{me.get('username')}")
@@ -404,6 +429,7 @@ def main():
                      "text": None if url else full, "source": "", "links": it["links"], "photos": photos,
                      "explicit_style": explicit or style != DEFAULT_STYLE})
 
+    jobs = merge_forwards(jobs)
     tg.ack(updates[-1]["update_id"])
     for chat, ph in pending_photos.items():
         if ph:
@@ -430,7 +456,8 @@ def main():
                 body = job["text"]
                 if job["kind"] == "forward":
                     body = f"[전달된 글 출처: {job['source'] or '알 수 없음'}]\n{body}"
-                art = {"url": "", "title": job["text"].splitlines()[0][:80] if job["text"] else job["source"],
+                first = next((l for l in (job["text"] or "").splitlines() if l.strip() and l[0] not in "(["), "")
+                art = {"url": "", "title": first[:80] or job["source"],
                        "body": body, "images": []}
                 art = merge_linked_article(art, job["links"] + URL_RE.findall(job["text"] or ""))
                 min_len = 40
