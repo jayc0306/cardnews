@@ -120,9 +120,8 @@ def fetch_x(url: str, max_images: int = 8) -> dict:
                 mp4 = [v for v in (m.get("variants") or m.get("formats") or [])
                        if ".mp4" in (v.get("url") or "") and v.get("bitrate")]
                 mp4.sort(key=lambda v: v["bitrate"], reverse=True)
-                # 720p 우선(용량 절반, 카드·릴스엔 충분) → 원본 → 저화질 순으로 시도
-                mid = [v["url"] for v in mp4 if v["bitrate"] <= 2_500_000]
-                urls = mid[:1] + [m["url"]] + mid[1:2]
+                # 최고 화질(원본 1080p 등) 우선 → 실패하면 한 단계씩 낮춤
+                urls = list(dict.fromkeys([v["url"] for v in mp4][:3] + [m["url"]]))
                 videos.append({"url": urls[0], "urls": urls, "duration": m.get("duration") or 0,
                                "width": m.get("width"), "height": m.get("height")})
             elif m.get("type") == "photo":

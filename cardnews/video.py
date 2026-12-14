@@ -96,7 +96,7 @@ def _encode(cmd_inputs: list[str], fc: str, out: str, t: float):
         amap = f"{cmd_inputs.count('-i') - 1}:a"
     cmd = [_bin("ffmpeg"), "-y", "-loglevel", "error"] + cmd_inputs + [
         "-filter_complex", fc, "-map", "[out]", "-map", amap, "-t", f"{t:.2f}",
-        "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p", "-r", "30",
+        "-c:v", "libx264", "-preset", "medium", "-crf", "18", "-pix_fmt", "yuv420p", "-r", "30",
         "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", out]
     subprocess.run(cmd, check=True)
 
