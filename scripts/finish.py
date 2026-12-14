@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import sys
 import traceback
@@ -49,6 +50,44 @@ def apply_picks(d: str, story: dict) -> list[str]:
     return credits
 
 
+def _norm(s: str) -> str:
+    return re.sub(r"\[\[|\]\]|\*\*|__|\s", "", s or "")
+
+
+def _split(title: str, n: int) -> list[str]:
+    """제목을 n줄 안팎으로 나눈다. 콜론·쉼표 뒤를 먼저, 그다음 띄어쓰기 기준으로 고르게."""
+    m = re.match(r"^(.+?[:：,])\s*(.+)$", title)
+    if m:
+        return [m.group(1)] + (_split(m.group(2), n - 1) if n > 2 else [m.group(2)])
+    words = title.split()
+    if len(words) < n:
+        return [title]
+    total = len(title)
+    lines, cur = [], ""
+    for w in words:
+        if cur and len(lines) < n - 1 and len(cur) >= total / n:
+            lines.append(cur); cur = w
+        else:
+            cur = f"{cur} {w}".strip()
+    return lines + [cur]
+
+
+def apply_title(story: dict, title: str) -> None:
+    """사용자가 준 제목을 그대로 쓰도록 강제한다(원고가 바꿔 썼으면 덮어씀)."""
+    if not title:
+        return
+    if _norm(story.get("cover_headline")) != _norm(title):
+        story["cover_headline"] = "\n".join(_split(title, 2))
+    for k, n in (("reel_title", 3), ("thumb_title", 3)):
+        if k in story and _norm(story[k]) != _norm(title):
+            ls = _split(title, n)
+            ls[-1] = f"[[{ls[-1]}]]"
+            story[k] = "\n".join(ls)
+    cap = story.get("caption", "").strip()
+    if cap and _norm(cap.splitlines()[0]) != _norm(title):
+        story["caption"] = f"{title}\n\n{cap}"
+
+
 def main():
     if not os.path.isdir(WORK):
         return
@@ -74,6 +113,7 @@ def main():
                 s.setdefault("stat", {}); s.setdefault("image_index", -1)
                 for k in ("fact", "body", "punch"):
                     s.setdefault(k, "")
+            apply_title(story, job.get("title", ""))
             try:
                 credits = apply_picks(d, story)
             except Exception:

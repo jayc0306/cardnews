@@ -3,7 +3,8 @@
 메시지 규칙
   링크                       → 기본 스타일(DEFAULT_STYLE)
   /story 링크, /photo 링크    → 스타일 지정
-  링크 뒤 텍스트              → 추가 요청 (예: "8장으로, 투자자 관점")
+  링크 뒤 텍스트              → 이 글의 방향(내가 원하는 내용·관점). 원고가 반드시 이걸 따른다
+  "제목: …" 줄                → 표지·릴스 제목을 이 문구 그대로
   사진(+캡션에 링크)          → 보낸 사진을 우선 사용. 사진 여러 장 보낸 뒤 링크를 보내도 됨(같은 실행 안에서)
   링크 없이 300자 이상 본문    → 본문으로 제작
 """
@@ -26,13 +27,16 @@ ALLOWED = {int(x) for x in re.findall(r"-?\d{5,}", os.environ.get("ALLOWED_CHAT_
 ALIAS = {"card": "story", "story": "story", "카드": "story", "카드뉴스": "story",
          "cover": "one", "one": "one", "표지": "one",
          "reel": "reel", "릴스": "reel", "photo": "photo"}
+TITLE_RE = re.compile(r"^\s*(?:제목|타이틀|title)\s*[:：]\s*(.+?)\s*$", re.I | re.M)
 CMD_RE = re.compile(r"^/?(카드뉴스|카드|표지|릴스|card|story|cover|one|reel|photo)(?=\s|$)\s*", re.I)
 DEFAULT_STYLE = os.environ.get("DEFAULT_STYLE") or "story"
 HELP = ("링크(기사·X·텔레그램)나 본문을 보내 주세요. 앞에 한 단어를 붙이면 형식이 바뀌어요.\n\n"
         "링크만 → 자동 (영상 있으면 릴스 세트, 없으면 카드뉴스)\n"
         "카드 링크 → 카드뉴스 여러 장\n"
         "표지 링크 → 표지 한 장 + 게시글\n"
-        "릴스 링크 → 표지 + 영상 카드 + 릴스 + 릴스 커버 (영상 있는 링크)")
+        "릴스 링크 → 표지 + 영상 카드 + 릴스 + 릴스 커버 (영상 있는 링크)\n\n"
+        "링크 아래에 원하는 내용을 쓰면 그 방향대로 만들어요.\n"
+        "\"제목: …\" 줄을 넣으면 표지·릴스 제목을 그 문구 그대로 써요.")
 
 
 def set_output(key, value):
@@ -161,7 +165,11 @@ def main():
         if not url and len(full) < 300:
             tg.send_message(chat, HELP)
             continue
-        jobs.append({"id": str(it["update_id"]), "chat_id": chat, "style": style,
+        title = ""
+        tm = TITLE_RE.search(note) if url else None
+        if tm:  # "제목: …" 줄은 그대로 제목으로 쓴다
+            title, note = tm.group(1).strip(), (note[:tm.start()] + note[tm.end():]).strip()
+        jobs.append({"id": str(it["update_id"]), "chat_id": chat, "style": style, "title": title,
                      "kind": "url" if url else "text", "url": url, "note": note if url else "",
                      "text": None if url else full, "source": "", "links": it["links"], "photos": photos,
                      "explicit_style": bool(CMD_RE.match(text.strip()))})
