@@ -55,6 +55,8 @@ jobs:
           BRAND_NAME: ${{ vars.BRAND_NAME }}
           BRAND_TAGLINE: ${{ vars.BRAND_TAGLINE }}
           BRAND_TAGLINE_SUB: ${{ vars.BRAND_TAGLINE_SUB }}
+          YT_COOKIES: ${{ secrets.YT_COOKIES }}
+          YT_PROXY: ${{ secrets.YT_PROXY }}
           RUN_MINUTES: "330"
         run: python scripts/loop.py
 

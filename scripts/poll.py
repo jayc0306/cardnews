@@ -343,7 +343,11 @@ def main():
         except Exception as e:
             import traceback
             traceback.print_exc()
-            tg.send_message(job["chat_id"], f"준비 실패({stage}): {e}\n잠시 뒤 같은 링크를 다시 보내 보세요.")
+            if type(e).__name__ == "YoutubeBlocked":
+                tg.send_message(job["chat_id"], "유튜브가 봇 서버(GitHub) 접속을 막아서 영상을 못 받았어요.\n"
+                                "같은 영상이 X·인스타에 올라와 있으면 그 링크를 보내 주세요.")
+            else:
+                tg.send_message(job["chat_id"], f"준비 실패({stage}): {e}\n잠시 뒤 같은 링크를 다시 보내 보세요.")
     set_output("has_jobs", "true" if ready else "false")
     return ready
 

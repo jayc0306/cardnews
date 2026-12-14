@@ -129,11 +129,56 @@ YT_RE = re.compile(r"^https?://(?:www\.|m\.)?(?:youtube\.com/(?:watch\?|shorts/|
 YT_MAX_SEC = 1800  # 30분 넘는 영상은 앞 30분만 받는다
 
 
+class YoutubeBlocked(RuntimeError):
+    pass
+
+
+def _yt_opts(client: list | None = None) -> dict:
+    """서버(해외 데이터센터) IP 는 유튜브가 자주 막는다. 비밀값이 있으면 쿠키·프록시를 쓴다.
+    YT_COOKIES: 브라우저에서 내보낸 cookies.txt 내용, YT_PROXY: http://user:pass@host:port"""
+    import os
+    import tempfile
+    o = {"quiet": True, "no_warnings": True, "noplaylist": True}
+    if client:
+        o["extractor_args"] = {"youtube": {"player_client": client}}
+    if os.environ.get("YT_PROXY"):
+        o["proxy"] = os.environ["YT_PROXY"]
+    ck = os.environ.get("YT_COOKIES", "").strip()
+    if ck:
+        p = os.path.join(tempfile.gettempdir(), "yt_cookies.txt")
+        if not os.path.isfile(p):
+            with open(p, "w", encoding="utf-8") as f:
+                f.write(ck + "\n")
+        o["cookiefile"] = p
+    return o
+
+
+_YT_CLIENTS = [None, ["android_vr"], ["tv_simply"], ["mweb"]]
+
+
+def _yt_try(fn):
+    """접속 방식을 바꿔 가며 시도. 전부 막히면 YoutubeBlocked."""
+    last = None
+    for c in _YT_CLIENTS:
+        try:
+            return fn(c)
+        except Exception as e:
+            last = e
+            print(f"유튜브 {c or 'default'} 실패: {str(e)[:120]}")
+    msg = str(last)
+    if any(k in msg for k in ("isn't available", "not a bot", "Sign in", "unavailable", "reloaded")):
+        raise YoutubeBlocked("유튜브가 이 서버(GitHub)의 접속을 막았어요.")
+    raise last
+
+
 def fetch_youtube(url: str) -> dict:
     """유튜브: 제목·설명·채널을 글로, 영상은 나중에 download_youtube 로 받는다."""
     import yt_dlp
-    with yt_dlp.YoutubeDL({"quiet": True, "no_warnings": True, "noplaylist": True}) as y:
-        d = y.extract_info(url, download=False)
+
+    def info(c):
+        with yt_dlp.YoutubeDL(_yt_opts(c)) as y:
+            return y.extract_info(url, download=False)
+    d = _yt_try(info)
     date = d.get("upload_date") or ""
     date = f"{date[:4]}.{date[4:6]}.{date[6:]}" if len(date) == 8 else ""
     body = (f"[유튜브 영상] 채널: {d.get('channel') or d.get('uploader') or ''}  올린 날: {date}  "
@@ -165,7 +210,7 @@ def download_youtube(url: str, dest: str, transcript: str | None = None, duratio
     import yt_dlp
     from yt_dlp.utils import download_range_func
     base = dest[:-4]
-    opts = {"quiet": True, "no_warnings": True, "noplaylist": True, "outtmpl": base + ".%(ext)s",
+    opts = {"outtmpl": base + ".%(ext)s",
             "format": "bv*[height<=720][ext=mp4]+ba[ext=m4a]/b[height<=720][ext=mp4]/bv*[height<=720]+ba/b",
             "merge_output_format": "mp4", "retries": 5, "fragment_retries": 5, "concurrent_fragment_downloads": 4,
             "noprogress": True}
@@ -174,8 +219,10 @@ def download_youtube(url: str, dest: str, transcript: str | None = None, duratio
     if transcript:
         opts.update({"writesubtitles": True, "writeautomaticsub": True, "subtitleslangs": ["ko", "ko-orig"],
                      "subtitlesformat": "json3"})
-    with yt_dlp.YoutubeDL(opts) as y:
-        y.download([url])
+    def dl(c):
+        with yt_dlp.YoutubeDL({**_yt_opts(c), **opts}) as y:
+            y.download([url])
+    _yt_try(dl)
     if not os.path.isfile(dest):
         raise RuntimeError("유튜브 영상을 받지 못했어요.")
     subs = sorted(glob.glob(base + ".*.json3"))
