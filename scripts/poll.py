@@ -98,6 +98,46 @@ def parse(text: str) -> tuple[str, str | None, str, str]:
     return style, url, rest, t
 
 
+TITLE_CMD_RE = re.compile(r"제목")
+STYLE_WORD = [("reel", re.compile(r"릴스|reel", re.I)), ("one", re.compile(r"한\s*장|표지")),
+              ("story", re.compile(r"카드"))]
+
+
+def parse_note(note: str) -> tuple[str, str, str | None]:
+    """링크 아래 글에서 "이걸로 제목 ㄱㄱ 릴스" 같은 지시 줄을 찾아
+    (제목, 남은 글, 형식)을 돌려준다. 제목 = 지시 줄 바로 윗줄(없으면 아랫줄)."""
+    # 빈 줄로 나뉜 문단 단위. 지시 줄이 따로 문단이 아니어도(같은 문단 마지막 줄) 처리
+    paras = [[ln.strip() for ln in p.splitlines() if ln.strip()] for p in re.split(r"\n\s*\n", note)]
+    paras = [p for p in paras if p]
+    title, style, out = "", None, []
+    for pi, p in enumerate(paras):
+        keep = []
+        for ln in p:
+            is_cmd = len(ln) <= 30 and (TITLE_CMD_RE.search(ln) or style_hint(ln))
+            if not is_cmd:
+                keep.append(ln)
+                continue
+            for st, rx in STYLE_WORD:
+                if rx.search(ln):
+                    style = st
+                    break
+            if TITLE_CMD_RE.search(ln) and not title:
+                # 같은 문단 윗줄들 → 없으면 앞 문단 → 없으면 다음 문단
+                cand = keep or (out[-1] if out else []) or (paras[pi + 1] if pi + 1 < len(paras) else [])
+                if cand and len(" ".join(cand)) <= 45:
+                    title = " ".join(cand)
+                    if cand is keep:
+                        keep = []
+                    elif out and cand is out[-1]:
+                        out.pop()
+        if keep:
+            out.append(keep)
+    rest = "\n\n".join("\n".join(p) for p in out)
+    if title and rest.replace("\n", " ").strip() == title:
+        rest = ""
+    return title, rest, style
+
+
 def _photo_id(msg: dict) -> str | None:
     if msg.get("photo"):
         return msg["photo"][-1]["file_id"]
@@ -334,9 +374,14 @@ def main():
                                       "링크나 글을 다시 보내 주세요. 원하는 제목은 \"제목: …\" 줄로 같이 보내면 돼요.\n\n" + HELP)
             continue
         title = ""
+        explicit = bool(CMD_RE.match(text.strip()))
         tm = TITLE_RE.search(note) if url else None
         if tm:  # "제목: …" 줄은 그대로 제목으로 쓴다
             title, note = tm.group(1).strip(), (note[:tm.start()] + note[tm.end():]).strip()
+        elif url:
+            title, note, st = parse_note(note)
+            if st and not explicit:
+                style, explicit = st, True
         if not CMD_RE.match(text.strip()):
             st = _pending(chat)
             if st:
@@ -344,7 +389,7 @@ def main():
         jobs.append({"id": str(it["update_id"]), "chat_id": chat, "style": style, "title": title,
                      "kind": "url" if url else "text", "url": url, "note": note if url else "",
                      "text": None if url else full, "source": "", "links": it["links"], "photos": photos,
-                     "explicit_style": bool(CMD_RE.match(text.strip())) or style != DEFAULT_STYLE})
+                     "explicit_style": explicit or style != DEFAULT_STYLE})
 
     tg.ack(updates[-1]["update_id"])
     for chat, ph in pending_photos.items():
@@ -407,6 +452,8 @@ def main():
                         fr.save(os.path.join(img_dir, f"{n:02d}.jpg"), quality=90); n += 1
             if job["style"] == "reel":  # 영상 없는 릴스 요청 → 표지 한 장 + 7초 릴스
                 job["style"] = "one"
+            if vids or job.get("note") or job.get("title"):
+                min_len = 1  # 영상이 있거나 내가 방향을 써 줬으면 글이 짧아도 충분
             if len(art["body"]) < min_len:
                 raise ValueError("본문을 가져오지 못했어요. 글을 봇에게 전달하거나 본문을 붙여 보내 주세요.")
             with open(os.path.join(d, "article.md"), "w", encoding="utf-8") as f:
