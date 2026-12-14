@@ -54,6 +54,13 @@ def main():
             if not tg.get_updates(wait=50):
                 continue
             time.sleep(4)  # "한장짜리로" + 전달 글처럼 연달아 보낸 메시지를 한 번에 받도록 잠깐 기다림
+            if newer_code():  # 새 코드가 이미 올라와 있으면 메시지는 그대로 두고(확인 안 함) 새 실행에 넘김
+                print("새 코드가 올라옴 → 이 메시지는 새 실행이 처리", flush=True)
+                out = os.environ.get("GITHUB_OUTPUT")
+                if out:
+                    with open(out, "a") as f:
+                        f.write("newcode=true\n")
+                return
             ready = poll.main() or 0
             if ready:
                 print(f"작업 {ready}개 처리 시작", flush=True)
