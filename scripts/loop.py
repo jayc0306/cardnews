@@ -27,6 +27,7 @@ def main():
             # 새 메시지가 올 때까지 최대 50초 기다림 (확인만, 지우지 않음)
             if not tg.get_updates(wait=50):
                 continue
+            time.sleep(4)  # "한장짜리로" + 전달 글처럼 연달아 보낸 메시지를 한 번에 받도록 잠깐 기다림
             ready = poll.main() or 0
             if ready:
                 print(f"작업 {ready}개 처리 시작", flush=True)

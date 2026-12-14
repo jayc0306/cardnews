@@ -30,8 +30,44 @@ ALIAS = {"card": "story", "story": "story", "카드": "story", "카드뉴스": "
          "cover": "one", "one": "one", "표지": "one",
          "reel": "reel", "릴스": "reel", "photo": "photo"}
 TITLE_RE = re.compile(r"^\s*(?:제목|타이틀|title)\s*[:：]\s*(.+?)\s*$", re.I | re.M)
+ALIAS_KO = {"one": "표지 한 장", "reel": "릴스", "story": "카드뉴스", "photo": "photo"}
 CMD_RE = re.compile(r"^/?(카드뉴스|카드|표지|릴스|card|story|cover|one|reel|photo)(?=\s|$)\s*", re.I)
 DEFAULT_STYLE = os.environ.get("DEFAULT_STYLE") or "story"
+# 짧은 말 속 형식 지시 ("한장짜리로 ㄱㄱ", "릴스로", "카드뉴스로 해줘")
+_TAIL = r"\s*(?:으로|로)?\s*(?:만|만들어\s*줘|만들어|해\s*줘|해|가자|ㄱ+|ㅇㅇ|부탁(?:해)?|요|줘|주세요|ㄱㄱ)*\s*[.!~ㅋ]*\s*"
+HINTS = [("one", re.compile(r"(?:한\s*장(?:\s*짜리)?|표지(?:\s*한\s*장)?(?:\s*만)?|one|cover)" + _TAIL, re.I)),
+         ("reel", re.compile(r"(?:릴스|reel)" + _TAIL, re.I)),
+         ("story", re.compile(r"(?:카드\s*뉴스|카드|card|story)" + _TAIL, re.I))]
+PENDING = os.path.join(ROOT, "pending_style.json")  # 전달 글보다 먼저 온 형식 지시(2분 유효)
+
+
+def style_hint(text: str) -> str | None:
+    t = text.strip()
+    if not t or len(t) > 40 or URL_RE.search(t):
+        return None
+    for style, rx in HINTS:
+        if rx.fullmatch(t):
+            return style
+    return None
+
+
+def _pending(chat, style=None):
+    """style 을 주면 저장, 안 주면 꺼내고 지움."""
+    import time
+    try:
+        with open(PENDING, encoding="utf-8") as f:
+            data = json.load(f)
+    except Exception:
+        data = {}
+    if style:
+        data[str(chat)] = [style, time.time()]
+        with open(PENDING, "w", encoding="utf-8") as f:
+            json.dump(data, f)
+        return None
+    v = data.pop(str(chat), None)
+    with open(PENDING, "w", encoding="utf-8") as f:
+        json.dump(data, f)
+    return v[0] if v and time.time() - v[1] < 120 else None
 HELP = ("링크(기사·X·유튜브·텔레그램)나 본문을 보내 주세요. 앞에 한 단어를 붙이면 형식이 바뀌어요.\n\n"
         "링크만 → 자동 (영상 있으면 릴스 세트, 없으면 카드뉴스)\n"
         "카드 링크 → 카드뉴스 여러 장 (영상 링크면 장면 캡처 + 자막 카드)\n"
@@ -190,7 +226,9 @@ def main():
             if len(text) < 40 and not photos:
                 tg.send_message(chat, "전달한 글이 너무 짧아요. 원문 링크를 보내 주세요.")
                 continue
-            jobs.append({"id": str(it["update_id"]), "chat_id": chat, "style": DEFAULT_STYLE, "kind": "forward",
+            st = _pending(chat)
+            jobs.append({"id": str(it["update_id"]), "chat_id": chat, "style": st or DEFAULT_STYLE, "kind": "forward",
+                         "explicit_style": bool(st),
                          "url": None, "note": "", "text": text, "source": it["source"],
                          "links": it["links"], "photos": photos})
             continue
@@ -204,6 +242,15 @@ def main():
             if last:  # 전달 직후 "/photo" 만 보내면 직전 전달 글의 스타일 변경
                 last["style"] = style
             continue
+        hint = style_hint(text) if not url else None
+        if hint:  # 형식 지시만 온 경우: 같은 배치의 직전 글에 적용, 없으면 다음에 올 글에 적용
+            last = next((j for j in reversed(jobs) if j["chat_id"] == chat and j["kind"] in ("forward", "url", "text")), None)
+            if last:
+                last["style"], last["explicit_style"] = hint, True
+            else:
+                _pending(chat, hint)
+                tg.send_message(chat, f"형식 확인: {ALIAS_KO[hint]}. 이제 글을 전달하거나 링크를 보내 주세요.")
+            continue
         if not url and len(full) < 300:
             if os.path.isdir(os.path.join(DONE, str(chat))):  # 방금 결과물 고치기
                 jobs.append({"id": str(it["update_id"]), "chat_id": chat, "kind": "revise",
@@ -215,10 +262,14 @@ def main():
         tm = TITLE_RE.search(note) if url else None
         if tm:  # "제목: …" 줄은 그대로 제목으로 쓴다
             title, note = tm.group(1).strip(), (note[:tm.start()] + note[tm.end():]).strip()
+        if not CMD_RE.match(text.strip()):
+            st = _pending(chat)
+            if st:
+                style = st
         jobs.append({"id": str(it["update_id"]), "chat_id": chat, "style": style, "title": title,
                      "kind": "url" if url else "text", "url": url, "note": note if url else "",
                      "text": None if url else full, "source": "", "links": it["links"], "photos": photos,
-                     "explicit_style": bool(CMD_RE.match(text.strip()))})
+                     "explicit_style": bool(CMD_RE.match(text.strip())) or style != DEFAULT_STYLE})
 
     tg.ack(updates[-1]["update_id"])
     for chat, ph in pending_photos.items():
