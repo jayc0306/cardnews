@@ -94,6 +94,7 @@ def _encode(cmd_inputs: list[str], fc: str, out: str, t: float):
 def render_video_post(story: dict, video: str, out_dir: str, brand: str, cover_img: Image.Image | None = None) -> dict:
     os.makedirs(out_dir, exist_ok=True)
     info = probe(video)
+    portrait = (info.get("h") or 0) > (info.get("w") or 1) * 1.1  # 세로 영상(쇼츠·직캠 등)은 화면을 꽉 채움
     s, e = _clip(story, info["dur"])
     t = e - s
 
@@ -116,6 +117,8 @@ def render_video_post(story: dict, video: str, out_dir: str, brand: str, cover_i
     ov.save(ov_path)
     card_mp4 = os.path.join(out_dir, "card_02.mp4")
     _encode(src + ["-loop", "1", "-i", ov_path],
+            (f"[0:v]scale=1080:{PHOTO_H}:force_original_aspect_ratio=increase,crop=1080:{PHOTO_H},setsar=1[c];"
+             "[c][1:v]overlay=0:0:shortest=1,format=yuv420p[out]") if portrait else
             "[0:v]split[a][b];"
             f"[a]scale=1080:{PHOTO_H}:force_original_aspect_ratio=increase,crop=1080:{PHOTO_H},"
             "boxblur=24:2,eq=brightness=-0.12[bg];"
@@ -127,12 +130,19 @@ def render_video_post(story: dict, video: str, out_dir: str, brand: str, cover_i
     reel = os.path.join(out_dir, "reel.mp4")
     caps = [c for c in (story.get("captions") or []) if isinstance(c, dict) and c.get("quote")]
     base = Image.new("RGBA", (1080, 1920), (0, 0, 0, 0))
+    if portrait:  # 영상 위에 글씨가 잘 보이게 위·아래만 어둡게
+        gd = ImageDraw.Draw(base)
+        for y in range(0, 660):
+            gd.line([(0, y), (1080, y)], fill=(0, 0, 0, int(200 * (1 - y / 660) ** 1.3)))
+        for y in range(1150, 1920):
+            gd.line([(0, y), (1080, y)], fill=(0, 0, 0, int(215 * ((y - 1150) / 770) ** 1.2)))
     _reel_top(base, story, brand)
     base_path = os.path.join(out_dir, "_ov_reel.png")
     base.save(base_path)
     inputs = src + ["-loop", "1", "-i", base_path]
     # 영상: 원본 아래쪽 자막 띠(22%)는 잘라 내고 1080×652(약 5:3)로 맞춤
-    fc = ("color=c=black:s=1080x1920:r=30[bg];"
+    fc = ("[0:v]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,setsar=1,fps=30[v];"
+          "[v][1:v]overlay=0:0:shortest=1[c1]") if portrait else ("color=c=black:s=1080x1920:r=30[bg];"
           f"[0:v]crop=w='min(iw\\,ih*0.78*{VID_AR})':h='min(ih*0.78\\,iw/{VID_AR})':"
           "x='(iw-ow)/2':y='max(0\\,(ih*0.78-oh)*0.4)',"
           f"scale=1080:{VID_H},setsar=1[v];[bg][v]overlay=0:{VID_Y}:shortest=1[c0];"
@@ -144,7 +154,7 @@ def render_video_post(story: dict, video: str, out_dir: str, brand: str, cover_i
         if z <= a:
             continue
         ov = Image.new("RGBA", (1080, 1920), (0, 0, 0, 0))
-        _reel_caption(ov, c.get("label", ""), c["quote"])
+        _reel_caption(ov, c.get("label", ""), c["quote"], 1480 if portrait else 1302)
         pth = os.path.join(out_dir, f"_cap{i:02d}.png")
         ov.save(pth)
         inputs += ["-loop", "1", "-i", pth]
@@ -163,8 +173,11 @@ def render_video_post(story: dict, video: str, out_dir: str, brand: str, cover_i
     # 표지 카드와 같은 모양(사진 꽉 채움, 왼쪽 위 로고, 오른쪽 아래 2줄 제목)을 9:16 가운데 영역에 배치
     # 가로 영상은 9:16 전체를 채우면 너무 확대돼 흐려지므로, 격자에 보이는 3:4 영역만 선명하게 채우고 위아래는 흐린 배경
     from PIL import ImageFilter
-    canvas = cover_crop(fr, 1080, 1920, 0.3).filter(ImageFilter.GaussianBlur(30))
-    canvas.paste(cover_crop(fr, 1080, 1440, 0.3), (0, 240))
+    if portrait:
+        canvas = cover_crop(fr, 1080, 1920, 0.3)
+    else:
+        canvas = cover_crop(fr, 1080, 1920, 0.3).filter(ImageFilter.GaussianBlur(30))
+        canvas.paste(cover_crop(fr, 1080, 1440, 0.3), (0, 240))
     rc = one_card(story["cover_headline"], canvas, brand, 1080, 1920)
     rc.save(reel_cover, optimize=True)
     return {"cards": [cover_path, card_mp4], "reel": reel, "reel_cover": reel_cover}
@@ -199,9 +212,9 @@ def _reel_top(ov: Image.Image, story: dict, brand: str):
     draw_block(d, b, 528 - b.span, x=MARGIN)
 
 
-def _reel_caption(ov: Image.Image, label: str, quote: str):
+def _reel_caption(ov: Image.Image, label: str, quote: str, y0: int = 1302):
     d = ImageDraw.Draw(ov)
     if label:
-        d.text((MARGIN, 1302), label, font=font(500, 26), fill=(205, 205, 205), anchor="lm")
+        d.text((MARGIN, y0), label, font=font(500, 26), fill=(205, 205, 205), anchor="lm")
     b = _fit(quote, 54, 81, 1080 - 2 * MARGIN)
-    draw_block(d, b, 1368, x=MARGIN)
+    draw_block(d, b, y0 + 66, x=MARGIN)
