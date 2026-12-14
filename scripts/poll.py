@@ -198,6 +198,7 @@ def collect_items(updates: list[dict]) -> list[dict]:
               "reply_mid": rep.get("message_id"), "reply_file": rdoc.get("file_unique_id", ""),
               "bot_forward": mdoc.get("file_unique_id", "") if origin_user.get("is_bot") else None,
               "links": _links(msg), "forwarded": bool(msg.get("forward_origin") or msg.get("forward_date")),
+              "self_forward": bool(origin_user.get("id")) and origin_user.get("id") == (msg.get("from") or {}).get("id"),
               "source": _source(msg)}
         items.append(it)
         if gid:
@@ -332,7 +333,9 @@ def main():
                 _pending_target(chat, jid)
                 tg.send_message(chat, "이 결과물을 고칠게요. 어떻게 고칠지 말해 주세요.")
             continue
-        if it["forwarded"]:  # 다른 채널·사람 글을 봇에게 전달한 경우: 글 자체가 원재료
+        # 내가 쓴 메시지를 전달했거나, 링크 + 짧은 말뿐이면 직접 보낸 것과 똑같이 처리
+        as_typed = it["self_forward"] or (URL_RE.search(text) and len(URL_RE.sub("", text).strip()) < 200)
+        if it["forwarded"] and not as_typed:  # 다른 채널·사람 글을 봇에게 전달한 경우: 글 자체가 원재료
             if len(text) < 40 and not photos:
                 tg.send_message(chat, "전달한 글이 너무 짧아요. 원문 링크를 보내 주세요.")
                 continue
