@@ -150,6 +150,17 @@ def _photo_id(msg: dict) -> str | None:
     return None
 
 
+def _video_id(msg: dict) -> dict | None:
+    """텔레그램에 직접 올린 영상(전달 글 포함). 봇이 받을 수 있는 건 20MB까지."""
+    v = msg.get("video") or msg.get("animation")
+    doc = msg.get("document") or {}
+    if not v and doc.get("mime_type", "").startswith("video/"):
+        v = doc
+    if not v:
+        return None
+    return {"file_id": v["file_id"], "size": v.get("file_size") or 0}
+
+
 def _links(msg: dict) -> list[str]:
     """숨은 링크(글자에 걸린 링크)까지 꺼낸다."""
     out = []
@@ -187,6 +198,8 @@ def collect_items(updates: list[dict]) -> list[dict]:
             it = groups[(chat, gid)]
             if pid:
                 it["photos"].append(pid)
+            if not it.get("tg_video"):
+                it["tg_video"] = _video_id(msg)
             if text:
                 it["text"] = (it["text"] + "\n" + text).strip()
             it["links"] += _links(msg)
@@ -200,7 +213,7 @@ def collect_items(updates: list[dict]) -> list[dict]:
               "bot_forward": mdoc.get("file_unique_id", "") if origin_user.get("is_bot") else None,
               "links": _links(msg), "forwarded": bool(msg.get("forward_origin") or msg.get("forward_date")),
               "self_forward": bool(origin_user.get("id")) and origin_user.get("id") == (msg.get("from") or {}).get("id"),
-              "source": _source(msg)}
+              "source": _source(msg), "tg_video": _video_id(msg)}
         items.append(it)
         if gid:
             groups[(chat, gid)] = it
@@ -306,6 +319,7 @@ def merge_forwards(jobs):
             prev["merged"] += 1
             prev["text"] += f"\n\n[글 {prev['merged']} · 출처: {j['source'] or '알 수 없음'}]\n{j['text']}"
             prev["photos"] += j["photos"]
+            prev["tg_video"] = prev.get("tg_video") or j.get("tg_video")
             prev["links"] += j["links"]
             if j["source"] and j["source"] not in prev["source"]:
                 prev["source"] = ", ".join(x for x in (prev["source"], j["source"]) if x)
@@ -369,7 +383,7 @@ def main():
             jobs.append({"id": str(it["update_id"]), "chat_id": chat, "style": st or DEFAULT_STYLE, "kind": "forward",
                          "explicit_style": bool(st),
                          "url": None, "note": "", "text": text, "source": it["source"],
-                         "links": it["links"], "photos": photos})
+                         "links": it["links"], "photos": photos, "tg_video": it.get("tg_video")})
             continue
 
         if not text:
@@ -379,7 +393,9 @@ def main():
         if not url and full == "" and CMD_RE.match(text.strip()):
             last = next((j for j in reversed(jobs) if j["chat_id"] == chat), None)
             if last:  # 전달 직후 "/photo" 만 보내면 직전 전달 글의 스타일 변경
-                last["style"] = style
+                last["style"], last["explicit_style"] = style, True
+            else:  # "릴스" 를 먼저 보내고 글을 전달하는 경우: 다음 글에 적용
+                _pending(chat, style)
             continue
         revise_words = re.search(r"바꿔|바꾸|교체|수정|고쳐", full)
         if not url and photos and not it["reply_mid"] and not (revise_words and latest_job(chat)):
@@ -387,7 +403,7 @@ def main():
             t2, rest, st = parse_note(full)
             jobs.append({"id": str(it["update_id"]), "chat_id": chat, "style": st or style, "kind": "text",
                          "url": None, "note": "", "title": t2, "text": rest or full or t2, "source": "",
-                         "links": it["links"], "photos": photos,
+                         "links": it["links"], "photos": photos, "tg_video": it.get("tg_video"),
                          "explicit_style": bool(st) or bool(CMD_RE.match(text.strip()))})
             continue
         hint = style_hint(text) if not url else None
@@ -426,7 +442,7 @@ def main():
                 style = st
         jobs.append({"id": str(it["update_id"]), "chat_id": chat, "style": style, "title": title,
                      "kind": "url" if url else "text", "url": url, "note": note if url else "",
-                     "text": None if url else full, "source": "", "links": it["links"], "photos": photos,
+                     "text": None if url else full, "source": "", "links": it["links"], "photos": photos, "tg_video": it.get("tg_video"),
                      "explicit_style": explicit or style != DEFAULT_STYLE})
 
     jobs = merge_forwards(jobs)
@@ -465,13 +481,26 @@ def main():
                 im.save(os.path.join(img_dir, f"{n:02d}.jpg"), quality=90); n += 1
             vids = art.get("videos") or []
             stage = "영상 내려받기"
+            tv = job.get("tg_video")
+            if not vids and tv:  # 텔레그램에 직접 올라온 영상(전달 글 영상 포함)
+                try:
+                    if tv["size"] and tv["size"] > 20 * 1024 * 1024:
+                        raise ValueError("20MB 초과")
+                    tg.download_file(tv["file_id"], os.path.join(d, "source.mp4"))
+                    vids = [{"tg": True}]
+                except Exception as e:
+                    print("텔레그램 영상 받기 실패:", e)
+                    big = "20MB가 넘어서 " if "20MB" in str(e) else ""
+                    tg.send_message(job["chat_id"], f"영상을 {big}받지 못했어요. 원본 링크(X 등)를 보내 주면 영상으로 만들 수 있어요. 일단 사진으로 만들게요.")
             if vids:  # 영상이 있으면 내려받고, 스타일을 따로 안 정했으면 "표지 + 영상" 형식
-                if vids[0].get("youtube"):
+                if vids[0].get("tg"):
+                    pass
+                elif vids[0].get("youtube"):
                     tg.send_message(job["chat_id"], "유튜브 영상 받는 중… (긴 영상은 몇 분 걸려요)")
                     download_youtube(vids[0]["url"], os.path.join(d, "source.mp4"),
                                      transcript=os.path.join(d, "video_frames", "transcript.txt"),
                                      duration=vids[0].get("duration") or 0)
-                for i, vu in enumerate([] if vids[0].get("youtube") else (vids[0].get("urls") or [vids[0]["url"]])):
+                for i, vu in enumerate([] if vids[0].get("youtube") or vids[0].get("tg") else (vids[0].get("urls") or [vids[0]["url"]])):
                     try:
                         download_video(vu, os.path.join(d, "source.mp4"))
                         break
