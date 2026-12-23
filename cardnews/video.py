@@ -296,22 +296,14 @@ def render_video_post(story: dict, video: str, out_dir: str, brand: str, cover_i
     fc += f";[{last}]format=yuv420p[out]"
     _encode(inputs, fc, reel, t)
 
-    # 4) 릴스 커버(프로필 격자 썸네일): 위 사진, 아래 로고 + 큰 제목. 격자에서 3:4로 잘려도 보이게 배치
+    # 4) 릴스 커버(프로필 격자 썸네일, issue.snack형). 격자는 가운데 3:4(y 240~1680)만 보이므로 전부 그 안에 배치:
+    #    위 사진 → 사진 아래 걸친 인용 말풍선 → 흰 큰 제목 3줄 → 작은 로고
     reel_cover = os.path.join(out_dir, "reel_cover.png")
     cf = story.get("cover_frame")
     fr = frame_at(video, float(cf) if cf not in (None, "") else s + min(2.0, t / 2))
     if fr.width > fr.height:
-        fr = fr.crop((0, 0, fr.width, int(fr.height * 0.78)))
-    # 표지 카드와 같은 모양(사진 꽉 채움, 왼쪽 위 로고, 오른쪽 아래 2줄 제목)을 9:16 가운데 영역에 배치
-    # 가로 영상은 9:16 전체를 채우면 너무 확대돼 흐려지므로, 격자에 보이는 3:4 영역만 선명하게 채우고 위아래는 흐린 배경
-    from PIL import ImageFilter
-    if portrait:
-        canvas = cover_crop(fr, 1080, 1920, 0.3)
-    else:
-        canvas = cover_crop(fr, 1080, 1920, 0.3).filter(ImageFilter.GaussianBlur(30))
-        canvas.paste(cover_crop(fr, 1080, 1440, 0.3), (0, 240))
-    rc = one_card(story["cover_headline"], canvas, brand, 1080, 1920)
-    rc.save(reel_cover, optimize=True)
+        fr = fr.crop((0, 0, fr.width, int(fr.height * 0.8)))
+    render_reel_cover(fr, story, brand).save(reel_cover, optimize=True)
     try:
         os.remove(cut)
     except OSError:
@@ -322,6 +314,41 @@ def render_video_post(story: dict, video: str, out_dir: str, brand: str, cover_i
 MARGIN = 70
 VID_Y, VID_H = 600, 652
 VID_AR = round(1080 / VID_H, 4)
+
+
+SAFE_TOP, SAFE_BOT = 240, 1680  # 프로필 격자(3:4)에 보이는 범위
+
+
+def render_reel_cover(photo: Image.Image, story: dict, brand: str) -> Image.Image:
+    c = Image.new("RGB", (1080, 1920), (0, 0, 0))
+    ph_h = 760
+    c.paste(cover_crop(photo.convert("RGB"), 1080, ph_h, 0.3), (0, SAFE_TOP))
+    d = ImageDraw.Draw(c)
+    # 인용 말풍선: 흰 바탕 + 빨간 테두리, 사진 아래 끝에 걸쳐 오른쪽 정렬
+    q = (story.get("thumb_quote") or "").strip().strip('"\u201c\u201d')
+    if not q:
+        cap = next((x for x in story.get("captions") or [] if isinstance(x, dict) and x.get("quote")), None)
+        if cap:
+            q = cap["quote"].replace("[[", "").replace("]]", "").replace("\n", " ").strip().strip('"\u201c\u201d')
+    if q:
+        if len(q) > 22:
+            q = q[:21] + "…"
+        f = font(800, 34)
+        txt = f"\u201c{q}\u201d"
+        tw = f.getlength(txt)
+        x1, yc = 1080 - 48, SAFE_TOP + ph_h
+        d.rectangle([x1 - tw - 36, yc - 34, x1, yc + 34], fill=WHITE, outline=RED, width=4)
+        d.text((x1 - 18, yc), txt, font=f, fill=(0, 0, 0), anchor="rm")
+    title = (story.get("thumb_title") or story.get("reel_title") or story.get("cover_headline") or "").strip()
+    y_top = SAFE_TOP + ph_h + 70
+    b = None
+    for k in (1.0, 0.92, 0.85, 0.78, 0.72):
+        b = block(title, int(80 * k), int(104 * k), 1080 - 2 * 60, w=800, bold_w=900, color=WHITE)
+        if len(b.lines) <= 4 and y_top + 46 * k + b.span + 46 * k <= SAFE_BOT - 150:
+            break
+    draw_block(d, b, y_top + b.size * 0.6, x=60)
+    brand_mark(c, brand, 26, SAFE_BOT - 90, cx=540)
+    return c
 
 
 def _fit(text: str, size: int, lh: int, max_w: int, **kw):

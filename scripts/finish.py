@@ -17,8 +17,8 @@ WORK = os.path.join(ROOT, "work")
 DONE = os.path.join(ROOT, "done")  # 채팅별 마지막 결과물(텔레그램으로 이어서 고치기용)
 CARD_KEYS = {"cover_headline", "cover_kicker", "cover_image_index", "cover_frame", "slides", "video_clip",
              "panels", "source_label"}
-REEL_KEYS = {"reel_title", "reel_tag", "captions", "video_clip", "segments", "broll", "reel_hook", "thumb_title"}
-REEL_COVER_KEYS = {"cover_headline", "cover_frame"}
+REEL_KEYS = {"reel_title", "reel_tag", "captions", "video_clip", "segments", "broll", "reel_hook", "thumb_title", "thumb_quote"}
+REEL_COVER_KEYS = {"cover_headline", "cover_frame", "thumb_title", "thumb_quote"}
 
 
 KEEP = 8  # 채팅별로 기억할 최근 결과물 수
