@@ -99,6 +99,9 @@ def collect(d: str):
     for i, s in enumerate(story.get("slides", []), 1):
         if s.get("image_query") or web.get(f"s{i:02d}"):
             slots[f"s{i:02d}"] = s.get("image_query", "")
+    for i, b in enumerate(story.get("broll") or [], 1):  # 릴스 보조 화면용 사진
+        if isinstance(b, dict) and (b.get("query") or web.get(f"b{i:02d}")) and b.get("frame") in (None, ""):
+            slots[f"b{i:02d}"] = b.get("query", "")
     if not slots:
         return
     cdir = os.path.join(d, "candidates")

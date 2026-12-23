@@ -72,7 +72,8 @@ def rerender(out_dir: str, style: str | None = None, make_video: bool = True) ->
     video = os.path.join(out_dir, "source.mp4")
     if style == "video" and os.path.isfile(video):
         from .video import render_video_post
-        return {"dir": out_dir, **render_video_post(story, video, out_dir, brand)}
+        return {"dir": out_dir, **render_video_post(story, video, out_dir, brand,
+                                                       img_dir=os.path.join(out_dir, "source_images"))}
     if style == "vcards" and os.path.isfile(video):
         from .vcards import render_vcards
         return {"dir": out_dir, "cards": render_vcards(story, video, out_dir, brand), "reel": None}

@@ -83,6 +83,115 @@ def _clip(story: dict, dur: float) -> tuple[float, float]:
     return s, e
 
 
+def _segments(story: dict, dur: float) -> list[tuple[float, float]]:
+    """핵심 구간 여러 개(시간 순, 합계 59초 이하). 없으면 video_clip 한 구간."""
+    segs = []
+    for c in story.get("segments") or []:
+        try:
+            a, b = max(0.0, float(c["start"])), min(float(c["end"]), dur or float(c["end"]))
+        except Exception:
+            continue
+        if b - a >= 1.0:
+            segs.append((a, b))
+    segs.sort()
+    out, total = [], 0.0
+    for a, b in segs:
+        if out and a < out[-1][1]:
+            a = out[-1][1]
+        if b - a < 1.0:
+            continue
+        b = min(b, a + CLIP_MAX - total)
+        if b - a < 1.0:
+            break
+        out.append((a, b))
+        total += b - a
+    return out or [_clip(story, dur)]
+
+
+def _to_out(segs, t: float) -> float | None:
+    """원본 영상의 초 → 편집본의 초 (잘려 나간 부분이면 None)."""
+    off = 0.0
+    for a, b in segs:
+        if a - 0.3 <= t <= b + 0.3:
+            return off + min(max(t, a), b) - a
+        off += b - a
+    return None
+
+
+def _cut(video: str, segs, out: str) -> str:
+    """여러 구간을 이어 붙인 편집본 (소리 포함, 이음새는 짧은 페이드)."""
+    if len(segs) == 1:
+        a, b = segs[0]
+        inputs, fc = ["-ss", f"{a:.2f}", "-t", f"{b - a:.2f}", "-i", video], "[0:v]setpts=PTS-STARTPTS,fps=30,setsar=1[out]"
+        amap = "0:a?"
+        cmd = [_bin("ffmpeg"), "-y", "-loglevel", "error"] + inputs + ["-filter_complex", fc, "-map", "[out]", "-map", amap,
+               "-c:v", "libx264", "-preset", "fast", "-crf", "16", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", out]
+        subprocess.run(cmd, check=True)
+        return out
+    audio = _has_audio(video)
+    info = probe(video)
+    w, h = info["w"] // 2 * 2, info["h"] // 2 * 2
+    inputs, parts, cat = [], [], ""
+    for i, (a, b) in enumerate(segs):
+        inputs += ["-ss", f"{a:.2f}", "-t", f"{b - a:.2f}", "-i", video]
+        parts.append(f"[{i}:v]setpts=PTS-STARTPTS,fps=30,scale={w}:{h},setsar=1[v{i}]")
+        if audio:
+            d = b - a
+            parts.append(f"[{i}:a]asetpts=PTS-STARTPTS,aresample=48000,afade=t=in:d=0.08,"
+                         f"afade=t=out:st={max(0.0, d - 0.12):.2f}:d=0.12[a{i}]")
+        cat += f"[v{i}]" + (f"[a{i}]" if audio else "")
+    parts.append(f"{cat}concat=n={len(segs)}:v=1:a={1 if audio else 0}[out]" + ("[aout]" if audio else ""))
+    cmd = [_bin("ffmpeg"), "-y", "-loglevel", "error"] + inputs + ["-filter_complex", ";".join(parts), "-map", "[out]"]
+    if audio:
+        cmd += ["-map", "[aout]", "-c:a", "aac", "-b:a", "192k"]
+    cmd += ["-c:v", "libx264", "-preset", "fast", "-crf", "16", "-pix_fmt", "yuv420p", out]
+    subprocess.run(cmd, check=True)
+    return out
+
+
+def _broll(story: dict, segs, video: str, img_dir: str | None, total: float) -> list[dict]:
+    """자막에 맞춰 영상 칸을 잠깐 덮는 보조 화면(같은 영상의 다른 장면 또는 찾은 사진). 소리는 원래 말이 계속 나온다."""
+    n_img = len(os.listdir(img_dir)) if img_dir and os.path.isdir(img_dir) else 0
+    out = []
+    for b in story.get("broll") or []:
+        if not isinstance(b, dict):
+            continue
+        a, z = _to_out(segs, float(b.get("start", -1) or -1)), _to_out(segs, float(b.get("end", -1) or -1))
+        if a is None or z is None or z - a < 1.0:
+            continue
+        z = min(z, a + 6.0, total)
+        if out and a < out[-1]["z"]:
+            continue
+        ii = b.get("image_index")
+        if isinstance(ii, int) and 0 <= ii < n_img:
+            out.append({"a": a, "z": z, "img": os.path.join(img_dir, f"{ii:02d}.jpg")})
+        elif b.get("frame") not in (None, ""):
+            out.append({"a": a, "z": z, "src": float(b["frame"])})
+    return out
+
+
+def _broll_filters(items, video: str, inputs: list, last: str, w: int, h: int) -> tuple[str, str]:
+    """[last] 영상 칸(w×h) 위에 보조 화면을 정해진 시간에만 겹친다."""
+    fc = ""
+    for j, it in enumerate(items):
+        d = it["z"] - it["a"]
+        if "img" in it:
+            inputs += ["-loop", "1", "-t", f"{d:.2f}", "-i", it["img"]]
+            k = sum(1 for x in inputs if x == "-i") - 1
+            fc += (f";[{k}:v]fps=30,scale={int(w * 1.08)}:{int(h * 1.08)}:force_original_aspect_ratio=increase,"
+                   f"crop={w}:{h}:x='(iw-{w})/2*(1-t/{d:.2f})':y='(ih-{h})/2',setsar=1,"
+                   f"setpts=PTS-STARTPTS+{it['a']:.2f}/TB[br{j}]")
+        else:
+            inputs += ["-ss", f"{it['src']:.2f}", "-t", f"{d:.2f}", "-i", video]
+            k = sum(1 for x in inputs if x == "-i") - 1
+            band = "crop=iw:ih*0.78:0:0," if h < w else ""  # 가로 영상은 본편과 똑같이 아래 자막 띠를 잘라 냄
+            fc += (f";[{k}:v]fps=30,{band}scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},setsar=1,"
+                   f"setpts=PTS-STARTPTS+{it['a']:.2f}/TB[br{j}]")
+        fc += f";[{last}][br{j}]overlay=0:0:eof_action=pass:enable='between(t,{it['a']:.2f},{it['z']:.2f})'[bo{j}]"
+        last = f"bo{j}"
+    return fc, last
+
+
 def _has_audio(video: str) -> bool:
     out = subprocess.run([_bin("ffprobe"), "-v", "error", "-select_streams", "a", "-show_entries", "stream=index",
                           "-of", "csv=p=0", video], capture_output=True, text=True).stdout
@@ -101,12 +210,16 @@ def _encode(cmd_inputs: list[str], fc: str, out: str, t: float):
     subprocess.run(cmd, check=True)
 
 
-def render_video_post(story: dict, video: str, out_dir: str, brand: str, cover_img: Image.Image | None = None) -> dict:
+def render_video_post(story: dict, video: str, out_dir: str, brand: str, cover_img: Image.Image | None = None,
+                      img_dir: str | None = None) -> dict:
     os.makedirs(out_dir, exist_ok=True)
     info = probe(video)
     portrait = (info.get("h") or 0) > (info.get("w") or 1) * 1.1  # 세로 영상(쇼츠·직캠 등)은 화면을 꽉 채움
-    s, e = _clip(story, info["dur"])
-    t = e - s
+    segs = _segments(story, info["dur"])
+    s = segs[0][0]
+    t = sum(b - a for a, b in segs)
+    cut = _cut(video, segs, os.path.join(out_dir, "_cut.mp4"))
+    brolls = _broll(story, segs, video, img_dir, t)
 
     # 1) 표지
     if cover_img is None:
@@ -118,7 +231,7 @@ def render_video_post(story: dict, video: str, out_dir: str, brand: str, cover_i
     cover_path = os.path.join(out_dir, "card_01.png")
     cover.save(cover_path, optimize=True)
 
-    src = ["-ss", f"{s:.2f}", "-t", f"{t:.2f}", "-i", video]
+    src = ["-i", cut]
 
     # 2) 영상 카드 4:5
     ov = Image.new("RGBA", (1080, PHOTO_H), (0, 0, 0, 0))
@@ -151,16 +264,25 @@ def render_video_post(story: dict, video: str, out_dir: str, brand: str, cover_i
     base.save(base_path)
     inputs = src + ["-loop", "1", "-i", base_path]
     # 영상: 원본 아래쪽 자막 띠(22%)는 잘라 내고 1080×652(약 5:3)로 맞춤
-    fc = ("[0:v]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,setsar=1,fps=30[v];"
-          "[v][1:v]overlay=0:0:shortest=1[c1]") if portrait else ("color=c=black:s=1080x1920:r=30[bg];"
-          f"[0:v]crop=w='min(iw\\,ih*0.78*{VID_AR})':h='min(ih*0.78\\,iw/{VID_AR})':"
-          "x='(iw-ow)/2':y='max(0\\,(ih*0.78-oh)*0.4)',"
-          f"scale=1080:{VID_H},setsar=1[v];[bg][v]overlay=0:{VID_Y}:shortest=1[c0];"
-          "[c0][1:v]overlay=0:0:shortest=1[c1]")
+    if portrait:
+        fc = "[0:v]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,setsar=1,fps=30[v]"
+        bfc, vl = _broll_filters(brolls, video, inputs, "v", 1080, 1920)
+        fc += bfc + f";[{vl}][1:v]overlay=0:0:shortest=1[c1]"
+    else:
+        fc = (f"[0:v]crop=w='min(iw\\,ih*0.78*{VID_AR})':h='min(ih*0.78\\,iw/{VID_AR})':"
+              "x='(iw-ow)/2':y='max(0\\,(ih*0.78-oh)*0.4)',"
+              f"scale=1080:{VID_H},setsar=1,fps=30[v]")
+        bfc, vl = _broll_filters(brolls, video, inputs, "v", 1080, VID_H)
+        fc += bfc + (f";color=c=black:s=1080x1920:r=30[bg];[bg][{vl}]overlay=0:{VID_Y}:shortest=1[c0];"
+                     "[c0][1:v]overlay=0:0:shortest=1[c1]")
     last = "c1"
     for i, c in enumerate(caps):
-        a = max(0.0, float(c.get("start", 0)) - s)
-        z = min(t, float(c.get("end", a + 4)) - s)
+        a = _to_out(segs, float(c.get("start", 0) or 0))
+        z = _to_out(segs, float(c.get("end", 0) or 0))
+        if a is None:
+            continue
+        if z is None or z <= a:
+            z = min(t, a + 4)
         if z <= a:
             continue
         ov = Image.new("RGBA", (1080, 1920), (0, 0, 0, 0))
@@ -190,6 +312,10 @@ def render_video_post(story: dict, video: str, out_dir: str, brand: str, cover_i
         canvas.paste(cover_crop(fr, 1080, 1440, 0.3), (0, 240))
     rc = one_card(story["cover_headline"], canvas, brand, 1080, 1920)
     rc.save(reel_cover, optimize=True)
+    try:
+        os.remove(cut)
+    except OSError:
+        pass
     return {"cards": [cover_path, card_mp4], "reel": reel, "reel_cover": reel_cover}
 
 

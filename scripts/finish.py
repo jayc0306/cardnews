@@ -17,7 +17,7 @@ WORK = os.path.join(ROOT, "work")
 DONE = os.path.join(ROOT, "done")  # 채팅별 마지막 결과물(텔레그램으로 이어서 고치기용)
 CARD_KEYS = {"cover_headline", "cover_kicker", "cover_image_index", "cover_frame", "slides", "video_clip",
              "panels", "source_label"}
-REEL_KEYS = {"reel_title", "reel_tag", "captions", "video_clip", "reel_hook", "thumb_title"}
+REEL_KEYS = {"reel_title", "reel_tag", "captions", "video_clip", "segments", "broll", "reel_hook", "thumb_title"}
 REEL_COVER_KEYS = {"cover_headline", "cover_frame"}
 
 
@@ -86,6 +86,8 @@ def apply_picks(d: str, story: dict) -> list[str]:
             story["cover_image_index"] = n
         elif slot.startswith("s") and slot[1:].isdigit() and 1 <= int(slot[1:]) <= len(story["slides"]):
             story["slides"][int(slot[1:]) - 1]["image_index"] = n
+        elif slot.startswith("b") and slot[1:].isdigit() and 1 <= int(slot[1:]) <= len(story.get("broll") or []):
+            story["broll"][int(slot[1:]) - 1]["image_index"] = n  # 릴스 보조 화면 사진
         else:
             continue
         shutil.copy(src, os.path.join(img_dir, f"{n:02d}.jpg"))

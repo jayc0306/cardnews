@@ -2,6 +2,7 @@
 
 `work/` 아래 각 폴더(`work/<id>/`) 중 `candidates.json` 이 있고 `picks.json` 이 없는 폴더마다:
 1. `story.json` 을 읽어 표지(cover)와 각 슬라이드(s01 = slides[0], s02 = slides[1] …)의 내용을 파악한다.
+   b01, b02 … 는 릴스 보조 화면(broll[0], broll[1] …)이다: 그 시간대 자막(captions)·query 내용이 그대로 보이는 사진, 가로로 넓게 써도 괜찮은 구도.
 2. `candidates.json` 과 `candidates/` 의 후보 이미지를 **직접 열어 본다.** 파일 이름 앞부분이 자리(cover, s01 …)다.
 3. 자리마다 그 장의 내용에 가장 맞는 후보 하나를 고른다. 기준:
    - 그 장에서 말하는 인물·장소·사물·상황이 실제로 보이는 사진
