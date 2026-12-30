@@ -177,7 +177,13 @@ def main():
         try:
             sp = os.path.join(d, "story.json")
             if not os.path.isfile(sp):
-                raise RuntimeError("원고가 만들어지지 않았어요. 잠시 뒤 다시 보내 주세요.")
+                why = ""
+                try:  # Claude 쪽 오류(사용량 한도 등)를 그대로 알려 줌
+                    lines = [x.strip() for x in open(os.path.join(WORK, "_write.log"), encoding="utf-8", errors="ignore") if x.strip()]
+                    why = "\n(원인: " + " / ".join(lines[-2:])[:300] + ")" if lines else ""
+                except Exception:
+                    pass
+                raise RuntimeError("원고가 만들어지지 않았어요. 잠시 뒤 다시 보내 주세요." + why)
             with open(sp, encoding="utf-8") as f:
                 story = json.load(f)
             missing = REQUIRED - story.keys()

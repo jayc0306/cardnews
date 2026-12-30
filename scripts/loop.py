@@ -76,6 +76,7 @@ def main():
     end = time.time() + RUN_MINUTES * 60
     print(f"대기 시작 ({RUN_MINUTES:.0f}분)", flush=True)
     last_check = 0.0
+    fails = 0
     while time.time() < end:
         if time.time() - last_check > 120:
             last_check = time.time()
@@ -106,9 +107,23 @@ def main():
             if ready:
                 print(f"작업 {ready}개 처리 시작", flush=True)
                 run_jobs()
-        except Exception:
+        except Exception as e:
             traceback.print_exc()
+            fails += 1
+            if fails >= 2:  # 같은 메시지에서 계속 오류 → 그 메시지를 건너뛰고 알림 (봇이 막히지 않게)
+                try:
+                    ups = tg.get_updates(wait=0)
+                    if ups:
+                        tg.ack(ups[-1]["update_id"])
+                        for c in {(u.get("message") or {}).get("chat", {}).get("id") for u in ups} - {None}:
+                            if not poll.ALLOWED or c in poll.ALLOWED:
+                                tg.send_message(c, f"메시지를 처리하다 오류가 나서 건너뛰었어요. 다시 보내 주세요.\n({type(e).__name__}: {str(e)[:200]})")
+                except Exception:
+                    traceback.print_exc()
+                fails = 0
             time.sleep(15)
+            continue
+        fails = 0
     print("시간 종료 → 다음 실행으로 넘김", flush=True)
 
 

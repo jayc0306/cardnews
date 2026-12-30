@@ -9,7 +9,8 @@ timeout 1080 claude -p "$(cat prompts/write_story.md)" \
   --permission-mode acceptEdits \
   --allowedTools "Read,Glob,Write,Edit,WebSearch,WebFetch" \
   --disallowedTools "Bash" \
-  --max-turns 100 || echo "원고 작성 단계 오류"
+  --max-turns 100 2>&1 | tee work/_write.log; rc=${PIPESTATUS[0]}
+[ "$rc" = 0 ] || echo "원고 작성 단계 오류 (코드 $rc)" | tee -a work/_write.log
 
 timeout 720 claude -p "$(cat prompts/search_images.md)" \
   --permission-mode acceptEdits \

@@ -376,7 +376,7 @@ def main():
         # 내가 쓴 메시지를 전달했거나, 링크 + 짧은 말뿐이면 직접 보낸 것과 똑같이 처리
         as_typed = it["self_forward"] or (URL_RE.search(text) and len(URL_RE.sub("", text).strip()) < 200)
         if it["forwarded"] and not as_typed:  # 다른 채널·사람 글을 봇에게 전달한 경우: 글 자체가 원재료
-            if len(text) < 40 and not photos:
+            if len(text) < 40 and not photos and not it.get("tg_video"):
                 tg.send_message(chat, "전달한 글이 너무 짧아요. 원문 링크를 보내 주세요.")
                 continue
             st = _pending(chat)
@@ -396,6 +396,7 @@ def main():
                 last["style"], last["explicit_style"] = style, True
             else:  # "릴스" 를 먼저 보내고 글을 전달하는 경우: 다음 글에 적용
                 _pending(chat, style)
+                tg.send_message(chat, f"형식 확인: {ALIAS_KO.get(style, style)}. 이제 글을 전달하거나 링크를 보내 주세요.")
             continue
         revise_words = re.search(r"바꿔|바꾸|교체|수정|고쳐", full)
         if not url and photos and not it["reply_mid"] and not (revise_words and latest_job(chat)):
