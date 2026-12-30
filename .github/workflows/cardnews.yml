@@ -11,7 +11,7 @@ on:
 
 concurrency:
   group: cardnews
-  cancel-in-progress: true   # 새 코드가 올라오면 돌던 봇이 하던 일을 끝내고 스스로 물러남(loop.py)   # 새 코드가 올라오면 옛 실행을 끄고 교체
+  cancel-in-progress: false   # 새 코드가 올라오면 돌던 봇이 하던 일을 끝내고 스스로 물러남(loop.py)   # 새 코드가 올라오면 옛 실행을 끄고 교체
 
 permissions:
   contents: read
