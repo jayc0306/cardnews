@@ -3,9 +3,9 @@
 set -u
 cd "$(dirname "$0")/.."
 
-python scripts/prep_video.py || true
+timeout 600 python scripts/prep_video.py || true
 
-claude -p "$(cat prompts/write_story.md)" \
+timeout 1080 claude -p "$(cat prompts/write_story.md)" \
   --permission-mode acceptEdits \
   --allowedTools "Read,Glob,Write,Edit,WebSearch,WebFetch" \
   --disallowedTools "Bash" \
@@ -17,10 +17,10 @@ timeout 720 claude -p "$(cat prompts/search_images.md)" \
   --disallowedTools "Bash,Edit" \
   --max-turns 120 || echo "사진 웹 검색 단계 오류(계속 진행)"
 
-python scripts/find_images.py || true
+timeout 300 python scripts/find_images.py || true
 
 if ls work/*/candidates.json >/dev/null 2>&1; then
-  claude -p "$(cat prompts/pick_images.md)" \
+  timeout 480 claude -p "$(cat prompts/pick_images.md)" \
     --permission-mode acceptEdits \
     --allowedTools "Read,Glob,Write" \
     --disallowedTools "Bash,Edit,WebFetch,WebSearch" \

@@ -7,6 +7,9 @@ from __future__ import annotations
 
 import os
 import subprocess
+import signal
+import shutil
+import json
 import sys
 import time
 import traceback
@@ -35,6 +38,40 @@ def newer_code() -> bool:
         return False
 
 
+JOB_LIMIT = 30 * 60  # 작업 한 묶음 최대 30분
+
+
+def _alarm(*_):
+    raise TimeoutError("시간 초과")
+
+
+signal.signal(signal.SIGALRM, _alarm)
+
+
+def run_jobs():
+    """작업 처리. 30분 넘게 걸리면 통째로 끄고, 남은 작업은 알린 뒤 지운다(같은 작업이 계속 다시 돌며 봇을 막지 않게)."""
+    p = subprocess.Popen(["bash", os.path.join(ROOT, "scripts", "run_jobs.sh")], cwd=ROOT, start_new_session=True)
+    try:
+        p.wait(timeout=JOB_LIMIT)
+    except subprocess.TimeoutExpired:
+        print("작업 시간 초과 → 강제 종료", flush=True)
+        try:
+            os.killpg(p.pid, signal.SIGKILL)
+        except Exception:
+            pass
+        p.wait()
+    work = os.path.join(ROOT, "work")
+    for name in os.listdir(work) if os.path.isdir(work) else []:
+        d = os.path.join(work, name)
+        try:
+            with open(os.path.join(d, "job.json"), encoding="utf-8") as f:
+                chat = json.load(f)["chat_id"]
+            tg.send_message(chat, "이 작업은 처리하다 멈췄어요(시간 초과). 링크나 글을 다시 보내 주세요.")
+        except Exception:
+            pass
+        shutil.rmtree(d, ignore_errors=True)
+
+
 def main():
     end = time.time() + RUN_MINUTES * 60
     print(f"대기 시작 ({RUN_MINUTES:.0f}분)", flush=True)
@@ -61,10 +98,14 @@ def main():
                     with open(out, "a") as f:
                         f.write("newcode=true\n")
                 return
-            ready = poll.main() or 0
+            signal.alarm(15 * 60)  # 링크 읽기·영상 받기가 멈추면 15분 뒤 포기 (봇 전체가 멈추지 않게)
+            try:
+                ready = poll.main() or 0
+            finally:
+                signal.alarm(0)
             if ready:
                 print(f"작업 {ready}개 처리 시작", flush=True)
-                subprocess.run(["bash", os.path.join(ROOT, "scripts", "run_jobs.sh")], cwd=ROOT, timeout=50 * 60)
+                run_jobs()
         except Exception:
             traceback.print_exc()
             time.sleep(15)
